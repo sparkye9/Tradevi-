@@ -109,7 +109,7 @@ export interface ScreenFilters {
  * the live Put Hunter defaults are widened.
  */
 /** Filter fields that hold numbers (everything but the softLiquidity switch). */
-export type NumericFilterKey = Exclude<keyof ScreenFilters, 'softLiquidity'>;
+export type NumericFilterKey = Exclude<keyof ScreenFilters, 'softLiquidity' | 'maxAllInCost' | 'entryFeeUsd'>;
 
 export const RESEARCH_SHORT_FILTERS: ScreenFilters = {
   minPremium: 0.05,
