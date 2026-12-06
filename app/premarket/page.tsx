@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 
-type Row = { symbol: string; source: string; feed_status: string; features: Record<string, unknown>; flow: Record<string, unknown>; quality: Record<string, unknown> };
+type Row = { symbol: string; source: string; feed_status: string; features: Record<string, unknown>; flow: Record<string, unknown>; quality: Record<string, unknown>; radar: Record<string, unknown> };
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const number = (v: unknown, digits = 2) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('en-US', {maximumFractionDigits: digits}) : '—';
 const pct = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? number(v*100, 1)+'%' : '—';
@@ -10,7 +10,7 @@ function parse(raw: unknown): {asof: number; rows: Row[]} {
   if (!record(raw) || raw.schema !== 'tradev.premarket.v1' || raw.status !== 'RESEARCH_ONLY' || typeof raw.asof_ms !== 'number' || !Number.isFinite(raw.asof_ms) || raw.asof_ms <= 0 || raw.asof_ms > 8640000000000000 || !Array.isArray(raw.symbols) || raw.symbols.length > 50) throw new Error('Not a supported research report.');
   const rows = raw.symbols.map((r: unknown): Row => {
     if (!record(r) || typeof r.symbol !== 'string' || !/^[A-Z0-9.-]{1,12}$/.test(r.symbol) || !record(r.features) || !record(r.flow)) throw new Error('Invalid symbol row.');
-    return {symbol:r.symbol, source:typeof r.source==='string'?r.source.slice(0,80):'unknown', feed_status:r.feed_status==='delayed'?'delayed':'unverified', features:r.features, flow:r.flow, quality:record(r.quality)?r.quality:{}};
+    return {symbol:r.symbol, source:typeof r.source==='string'?r.source.slice(0,80):'unknown', feed_status:r.feed_status==='delayed'?'delayed':'unverified', features:r.features, flow:r.flow, quality:record(r.quality)?r.quality:{}, radar:record(r.radar)?r.radar:{}};
   });
   return {asof:raw.asof_ms, rows};
 }
@@ -37,6 +37,7 @@ export default function PremarketPage() {
     {data ? <><p className="text-sm text-gray-400">Observation time: {new Date(data.asof).toLocaleString('en-US',{timeZone:'America/New_York',timeZoneName:'short'})}. All feeds unverified or delayed.</p>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{data.rows.map((r,i)=><article key={r.symbol+'-'+i} className="rounded-xl border border-tv-border p-4 space-y-2">
         <h2 className="font-bold text-lg">{r.symbol}</h2><p className="text-xs text-gray-400">{r.source} · {r.feed_status}</p>
+        {r.radar.status === 'RESEARCH_ONLY' && <p className="text-xs text-gray-300">Radar: {Array.isArray(r.radar.hypotheses) ? r.radar.hypotheses.filter((v): v is string => typeof v === 'string').slice(0,5).map(v=>v.replace(/_/g,' ').toLowerCase()).join(' · ') || 'No observed pattern' : 'Unavailable'}</p>}
         {r.quality.condition_or_correction_warning === true && <p className="text-sm text-amber-400">Trade condition or correction detected; coverage is unverified.</p>}
         {r.features.status !== 'RESEARCH_ONLY' && <p className="text-sm text-amber-400">Insufficient premarket bars</p>}
         <dl className="grid grid-cols-2 gap-2 text-sm">
