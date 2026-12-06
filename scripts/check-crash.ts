@@ -172,6 +172,9 @@ check('theta dollars/day = −$0.60', near(ev.thetaDollarsPerDay ?? 0, -0.6, 1e-
 check('+5 vol points ≈ +$125 from vega', near(ev.vegaGain5 ?? 0, 125, 1e-9));
 check('quality is 0–100', ev.quality != null && ev.quality >= 0 && ev.quality <= 100);
 check('moneyness deep OTM', ev.moneyness === 'Deep OTM');
+const budgetScreen = smallAccountFilters(20);
+check('small account rejects a $22 ask even when midpoint is $20', !evaluateContract(put, ctx, budgetScreen).passes);
+check('all-in fee is included in affordability', evaluateContract(put, ctx, {...smallAccountFilters(22), entryFeeUsd: 0.65}).rejections.some(r => r.startsWith('All-in ask')));
 const zeroBid = evaluateContract({ ...put, bid: 0 }, ctx, SHORT_TERM_FILTERS);
 check('zero bid is rejected', !zeroBid.passes && zeroBid.rejections.some((r) => r.startsWith('Zero bid')));
 const noGreeks = evaluateContract({ ...put, vega: null }, ctx, SHORT_TERM_FILTERS);
