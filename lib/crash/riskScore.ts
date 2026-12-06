@@ -31,6 +31,8 @@ export interface IndicatorReading {
   /** Change in risk reading versus 5 and 20 sessions earlier. */
   direction5: Direction | null;
   direction20: Direction | null;
+  /** Research-only change in risk-point slope: latest 5 vs preceding 15 sessions. */
+  acceleration?: number | null;
   source: string | null;
   /** Observation date of the newest input. */
   asOf: string | null;
@@ -76,6 +78,12 @@ function dir(now: number | null, then: number | null): Direction | null {
   if (now - then > DIR_EPS) return 'deteriorating';
   if (then - now > DIR_EPS) return 'improving';
   return 'flat';
+}
+
+/** Positive means the latest risk-point slope is steeper; not a crash probability. */
+export function riskAcceleration(current: number | null, fiveAgo: number | null, twentyAgo: number | null): number | null {
+  if (current == null || fiveAgo == null || twentyAgo == null || ![current,fiveAgo,twentyAgo].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return null;
+  return 100 * ((current-fiveAgo)/5 - (fiveAgo-twentyAgo)/15);
 }
 
 export function bandFor(score: number, cfg: RiskConfig = DEFAULT_RISK_CONFIG): ScoreBand {
@@ -180,6 +188,7 @@ export function computeRiskScore(
       interpretation: v?.interpretation ?? (r.reason ?? 'Unavailable'),
       direction5: dir(v?.risk ?? null, prev5?.readings.get(d.id)?.v?.risk ?? null),
       direction20: dir(v?.risk ?? null, prev20?.readings.get(d.id)?.v?.risk ?? null),
+      acceleration: metas.some(m => m!.revisable && !m!.vintage) ? null : riskAcceleration(v?.risk ?? null, prev5?.readings.get(d.id)?.v?.risk ?? null, prev20?.readings.get(d.id)?.v?.risk ?? null),
       source: metas.length ? Array.from(new Set(metas.map((m) => m!.source))).join(' · ') : null,
       asOf: v ? newest : null,
       missingReason: v ? undefined : r.reason,
