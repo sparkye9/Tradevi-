@@ -63,6 +63,7 @@ function IndicatorRow({ r }: { r: IndicatorReading }) {
         {r.source ?? '—'}
         {r.asOf && <div>as of {fmtDate(r.asOf)}</div>}
         {r.revisable && <div className="text-tv-amber">revisable, no vintage</div>}
+        {r.acceleration != null && <div title="Change in risk-point slope, last 5 versus preceding 15 sessions; descriptive only">Slope change {r.acceleration > 0 ? '+' : ''}{r.acceleration.toFixed(2)} pts/day</div>}
       </div>
     </div>
   );

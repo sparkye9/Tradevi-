@@ -98,6 +98,9 @@ export interface ScreenFilters {
    * Nov 2026, so a falling market is not filtered down to nothing.
    */
   softLiquidity?: boolean;
+  /** Small-account budget in dollars per standard 100-share contract, including estimated entry fee. */
+  maxAllInCost?: number;
+  entryFeeUsd?: number;
 }
 
 /**
@@ -106,7 +109,7 @@ export interface ScreenFilters {
  * the live Put Hunter defaults are widened.
  */
 /** Filter fields that hold numbers (everything but the softLiquidity switch). */
-export type NumericFilterKey = Exclude<keyof ScreenFilters, 'softLiquidity'>;
+export type NumericFilterKey = Exclude<keyof ScreenFilters, 'softLiquidity' | 'maxAllInCost' | 'entryFeeUsd'>;
 
 export const RESEARCH_SHORT_FILTERS: ScreenFilters = {
   minPremium: 0.05,
@@ -177,6 +180,8 @@ export function smallAccountFilters(budget: number): ScreenFilters {
   return {
     minPremium: 0.03,
     maxPremium: budget / 100,
+    maxAllInCost: budget,
+    entryFeeUsd: 0, // research default; user/broker fee schedule must be supplied for execution
     minDte: 3,
     maxDte: 120,
     minAbsDelta: 0.003,

@@ -6,7 +6,7 @@
  */
 import { americanPrice, blackScholes, impliedVolAmerican } from '../lib/crash/pricing';
 import { PointInTime, type Bar, type LevelSeries, type MarketDataset } from '../lib/crash/series';
-import { computeRiskScore } from '../lib/crash/riskScore';
+import { computeRiskScore, riskAcceleration } from '../lib/crash/riskScore';
 import { classifyRegime, regimeFacts } from '../lib/crash/regime';
 import { evaluateContract, type PutContract } from '../lib/crash/contracts';
 import { RESEARCH_SHORT_FILTERS, SHORT_TERM_FILTERS, TAIL_FILTERS, TAIL_SHOCKS, smallAccountFilters } from '../lib/crash/config';
@@ -30,6 +30,9 @@ export function check(name: string, cond: boolean) {
   }
 }
 const near = (a: number, b: number, eps: number) => Math.abs(a - b) <= eps;
+
+check('risk acceleration compares slopes', near(riskAcceleration(0.6, 0.4, 0.1)!, 2, 1e-9));
+check('risk acceleration rejects missing data', riskAcceleration(0.6, null, 0.1) === null);
 
 // ─── Pricing ────────────────────────────────────────────────────────────────
 const bsPut = blackScholes({ type: 'put', S: 100, K: 100, T: 1, r: 0.05, q: 0, sigma: 0.2 });
@@ -172,6 +175,9 @@ check('theta dollars/day = −$0.60', near(ev.thetaDollarsPerDay ?? 0, -0.6, 1e-
 check('+5 vol points ≈ +$125 from vega', near(ev.vegaGain5 ?? 0, 125, 1e-9));
 check('quality is 0–100', ev.quality != null && ev.quality >= 0 && ev.quality <= 100);
 check('moneyness deep OTM', ev.moneyness === 'Deep OTM');
+const budgetScreen = smallAccountFilters(20);
+check('small account rejects a $22 ask even when midpoint is $20', !evaluateContract(put, ctx, budgetScreen).passes);
+check('all-in fee is included in affordability', evaluateContract(put, ctx, {...smallAccountFilters(22), entryFeeUsd: 0.65}).rejections.some(r => r.startsWith('All-in ask')));
 const zeroBid = evaluateContract({ ...put, bid: 0 }, ctx, SHORT_TERM_FILTERS);
 check('zero bid is rejected', !zeroBid.passes && zeroBid.rejections.some((r) => r.startsWith('Zero bid')));
 const noGreeks = evaluateContract({ ...put, vega: null }, ctx, SHORT_TERM_FILTERS);
