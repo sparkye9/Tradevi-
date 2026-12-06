@@ -133,6 +133,7 @@ export function evaluateContract(c: PutContract, ctx: MarketContext, f: ScreenFi
   if (!(S > 0)) rejections.push('No underlying price');
 
   // ── Screening filters ──
+  if (f.maxAllInCost != null && (!Number.isFinite(f.maxAllInCost) || f.maxAllInCost < 0 || ask == null || ask <= 0 || !Number.isFinite(f.entryFeeUsd ?? 0) || (f.entryFeeUsd ?? 0) < 0 || Math.round(ask * 10000) + Math.round((f.entryFeeUsd ?? 0) * 100) > Math.floor(f.maxAllInCost * 100 + 1e-8))) rejections.push('All-in ask cost exceeds budget or is unavailable');
   if (mid != null && (mid < f.minPremium || mid > f.maxPremium)) rejections.push(`Premium $${mid.toFixed(2)} outside $${f.minPremium.toFixed(2)}–$${f.maxPremium.toFixed(2)}`);
   if (c.dte < f.minDte || c.dte > f.maxDte) rejections.push(`${c.dte} DTE outside ${f.minDte}–${f.maxDte}`);
   if (absDelta != null && (absDelta < f.minAbsDelta || absDelta > f.maxAbsDelta)) rejections.push(`|Delta| ${absDelta.toFixed(2)} outside ${f.minAbsDelta.toFixed(2)}–${f.maxAbsDelta.toFixed(2)}`);
