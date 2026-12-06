@@ -69,6 +69,7 @@ const GROUPS: { title: string | null; items: NavItem[] }[] = [
     items: [
       { href: '/stocks', label: 'Stocks', icon: LineChart },
       { href: '/options', label: 'Options chains', icon: Layers },
+      { href: '/premarket', label: 'Premarket Intelligence', icon: LineChart },
       { href: '/calendar', label: 'Calendar', icon: CalendarDays },
     ],
   },
