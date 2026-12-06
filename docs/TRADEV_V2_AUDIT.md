@@ -23,3 +23,15 @@ Exchange/broker hours must both be checked: https://robinhood.com/us/en/support/
 
 ## Required before merge
 Run npm test, npx tsc --noEmit, npm run build. Verify all new budget cases, existing historical score fixtures and UI behavior. Do not publish private fills, logs, account identifiers or broker credentials. No live order infrastructure belongs in the public dashboard. No claim of validated trading edge.
+
+
+## Follow-up implementation and validation
+- Capture-to-report bridge in options-bot now converts provider timestamped observations to research-only report rows, excludes future receipts and incomplete bars, deduplicates exchange/sequence identifiers, flags corrections and disconnects, and computes event-to-receipt latency quantiles. Full relative-volume coverage is not verified.
+- Private foreground session runner generates periodic atomic reports; TradeV imports them locally at /premarket and displays the data quality fields. No live server or automatic order connection is configured.
+- Crash Intelligence displays descriptive per-indicator acceleration (change of slope across last 5 versus preceding 15 sessions); unavailable/revisable unvintaged observations are omitted. Existing score and regime rules are unchanged.
+- Chronological quote replay comparator and offline broker fill reconciliation diagnostics exist in options-bot; neither replaces real historical data, order lifecycle integration or shadow validation.
+- Both repositories now have credential-free automated verification and a targeted full-checkout credential-pattern audit. Review any hits privately, and remember that zero hits are not proof of security. Existing tracked account/state data still requires a private inventory and migration.
+- Owner environment runbook: options-bot/docs/V2_PRIVATE_OPERATIONS.md.
+
+## Unresolved release gates
+Authorized live feed connection/entitlements, historical options quote and size data, actual broker export and ownership reconciliation, measured signal-to-approval/order latency, validation of advanced strategy features, complete security review and live shadow operation. These are not satisfied by a successful build. The bot branch deliberately refuses live order-producing commands and is not a drop-in production replacement.
