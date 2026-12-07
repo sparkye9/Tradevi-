@@ -1,118 +1,120 @@
 'use client';
-import { useState } from 'react';
 
-// TradeV Premarket Sniper — strategy specification and shadow-mode settings.
-// Not connected to any brokerage. The bot runs this strategy in shadow mode only.
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 
-const SCHEDULE: [string, string][] = [
-  ['3:00 AM', 'Analyze London and overnight market activity'],
-  ['4:00 AM', 'Begin equity premarket monitoring'],
-  ['6:00 AM', 'Identify unusual volume and developing structure'],
-  ['7:00 AM', 'Prepare research candidates and proposed limit prices'],
-  ['7:30 AM', 'Eligible equity options trading session begins'],
-  ['7:30–8:45 AM', 'Proposed entry window, subject to approval and validation'],
-  ['9:00 AM', 'Target exit time'],
-  ['9:15 AM', 'Escalate any unresolved positions'],
-  ['9:25 AM', 'Premarket equity options session ends'],
-  ['9:30 AM', 'Regular market opens'],
-];
-
-const EVALUATES = [
-  'Institutional activity proxies and unusual volume',
-  'Premarket liquidity sweeps',
-  'Break of structure and change of character',
-  'Fair value gaps and displacement',
-  'Relative strength and weakness',
-  'VWAP reclaims and rejections',
-  'Option liquidity, spreads and executable prices',
-];
-
-type Direction = 'both' | 'calls' | 'puts';
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div className="space-y-1"><dt className="text-xs text-gray-400">{label}</dt><dd className="text-sm">{children}</dd></div>;
+type Callout = {
+  id:string; symbol:string; kind:'QUICK_SCALP'|'HOLD_INTO_OPEN'; direction:'LONG'|'SHORT';
+  status:'WATCH'|'PREPARE'|'INVALIDATED'; entry:number;stop:number;target1:number;target2:number;
+  observedPrice:number;observedAt:string;expiresAt:string;rationale:string[];
+  score:number;riskReward:number;dataState:'delayed';executable:false;confidenceLabel:string;
+};
+type Report = {
+  schema:string;asOf:string;mode:string;feed:string;session:string;
+  callouts:Callout[];watchlist:{symbol:string;name:string}[];
+  errors?:{symbol:string;error:string}[];notes:string[];
+};
+type Filter='ALL'|'QUICK_SCALP'|'HOLD_INTO_OPEN';
+const money=(n:number)=>Number.isFinite(n)?'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
+const et=(date:string)=>new Date(date).toLocaleString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit',hour12:true});
+function CalloutCard({c,budget,riskPct}:{c:Callout;budget:number;riskPct:number}){
+  const distance=Math.abs(c.entry-c.stop);
+  const shares=Math.min(Math.floor(budget/c.entry),distance>0?Math.floor((budget*riskPct/100)/distance):0);
+  const affordable=shares>0;
+  return <article className="rounded-xl border border-tv-border p-4 space-y-3 bg-white/[0.02]">
+    <div className="flex gap-2 items-start justify-between flex-wrap">
+      <div><h3 className="text-lg font-bold">{c.symbol} <span className={c.direction==='LONG'?'text-emerald-400':'text-rose-400'}>{c.direction}</span></h3><p className="text-xs text-gray-400">{c.kind==='QUICK_SCALP'?'Quick scalp · exit before open':'Small starter · conditional hold into open'}</p></div>
+      <span className="rounded-lg border border-amber-500/30 text-amber-300 px-2 py-1 text-xs">{c.status} · DELAYED DATA</span>
+    </div>
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+      <div><p className="text-xs text-gray-500">Proposed limit area</p><b>{money(c.entry)}</b></div>
+      <div><p className="text-xs text-gray-500">Invalidation / stop</p><b className="text-rose-400">{money(c.stop)}</b></div>
+      <div><p className="text-xs text-gray-500">Target 1</p><b className="text-emerald-400">{money(c.target1)}</b></div>
+      <div><p className="text-xs text-gray-500">Target 2</p><b className="text-emerald-400">{money(c.target2)}</b></div>
+      <div><p className="text-xs text-gray-500">Last observed price</p><b>{money(c.observedPrice)}</b></div>
+      <div><p className="text-xs text-gray-500">Observed at · ET</p><b>{et(c.observedAt)}</b></div>
+      <div><p className="text-xs text-gray-500">Review deadline</p><b>{c.expiresAt}</b></div>
+      <div><p className="text-xs text-gray-500">Research score</p><b>{c.score}/100</b></div>
+    </div>
+    <div className="rounded-lg bg-black/25 p-3 text-xs text-gray-300 space-y-1">
+      <p className="font-semibold">Why TradeV flagged this setup</p>
+      <ul className="list-disc pl-4 space-y-1">{c.rationale.map(r=><li key={r}>{r}</li>)}</ul>
+      <p className="pt-2 text-gray-400">Hypothetical account sizing (shares, not options): {affordable?shares+' share(s)':'Not affordable within the cash and risk limits.'} No short-sale margin assumptions included.</p>
+    </div>
+    <p className="text-xs text-amber-300">Not executable: verify an independent current quote, spread, market hours, news and fill before considering any trade. This is not a live entry trigger.</p>
+  </article>;
 }
 
-export default function PremarketSniperPage() {
-  const [direction, setDirection] = useState<Direction>('both');
-  const [entry, setEntry] = useState('07:30');
-  const [exit, setExit] = useState('09:00');
-  const [budget, setBudget] = useState(20);
-  const [copied, setCopied] = useState('');
-
-  const validBudget = Number.isFinite(budget) && budget >= 1 && budget <= 20;
-  const validTimes = entry >= '07:30' && entry < '08:45' && exit > entry && exit <= '09:15';
-  const yaml = `premarket_sniper:\n  mode: shadow\n  direction: ${direction}\n  entry_start: "${entry}"\n  entry_end: "08:45"\n  exit_time: "${exit}"\n  escalate_time: "09:15"\n  session_end: "09:25"\n  max_trade_usd: ${validBudget ? budget : 20}\n  order_type: limit\n  overnight_holding: false`;
-
-  async function copy() {
-    try { await navigator.clipboard.writeText(yaml); setCopied('Copied'); }
-    catch { setCopied('Copy failed — select the text below instead'); }
-  }
-
-  const btn = (d: Direction, label: string) => (
-    <button key={d} type="button" onClick={() => setDirection(d)} aria-pressed={direction === d}
-      className={`px-3 py-1.5 rounded-lg text-sm border ${direction === d ? 'border-tv-amber text-white bg-white/5' : 'border-tv-border text-gray-400'}`}>{label}</button>
-  );
-
-  return <section className="space-y-6 max-w-5xl">
-    <header>
-      <h1 className="text-2xl font-bold">Premarket Sniper</h1>
-      <p className="text-gray-400 mt-2">A dedicated premarket scalping strategy: capture early moves and close before the regular open. Runs independently of the crash Put Hunter and the afternoon Power Hour.</p>
-      <p className="text-sm text-tv-amber mt-2">Execution mode: shadow testing. Hypothetical trades only — nothing here is connected to a brokerage.</p>
+export default function PremarketSniperPage(){
+  const [report,setReport]=useState<Report|null>(null);
+  const [error,setError]=useState('');
+  const [loading,setLoading]=useState(false);
+  const [filter,setFilter]=useState<Filter>('ALL');
+  const [budget,setBudget]=useState(35);
+  const [riskPct,setRiskPct]=useState(2);
+  const [auto,setAuto]=useState(false);
+  const load=useCallback(async()=>{
+    setLoading(true);setError('');
+    try{
+      const res=await fetch('/api/premarket/callouts',{cache:'no-store'});
+      if(!res.ok)throw new Error('Market callout feed is unavailable ('+res.status+').');
+      const data:Report=await res.json();
+      if(data.schema!=='tradev.premarket.callouts.v1'||!Array.isArray(data.callouts))throw new Error('Unexpected callout response.');
+      setReport(data);
+    }catch(e){setReport(null);setError(e instanceof Error?e.message:'Could not load observations.');}
+    finally{setLoading(false);}
+  },[]);
+  useEffect(()=>{void load();},[load]);
+  useEffect(()=>{if(!auto)return;const timer=setInterval(()=>void load(),60000);return()=>clearInterval(timer);},[auto,load]);
+  const visible=(report?.callouts||[]).filter(c=>filter==='ALL'||c.kind===filter);
+  return <section className="space-y-5 max-w-6xl">
+    <header className="space-y-2">
+      <p className="text-xs uppercase tracking-widest text-tv-amber">TradeV · Market preparation</p>
+      <h1 className="text-2xl font-bold">Pre-Market Trade Callouts</h1>
+      <p className="text-gray-400">Find early quick scalp setups and conditional small entries that may continue through the 9:30 AM ET opening bell. Observations only; no broker connection or automated orders.</p>
+      <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm text-amber-200">
+        RESEARCH / SHADOW MODE — Yahoo data may be delayed. WATCH means a setup was observed in historical bars, never that a live order should be placed.
+      </div>
     </header>
 
-    <div className="rounded-xl border border-tv-border p-4 text-sm text-gray-300 space-y-1">
-      <p>Robinhood supports premarket stock and ETF options trading from <b>7:30 AM to 9:25 AM ET</b> using extended-hours limit orders. Certain index options, including XSP, have earlier sessions that can include 7:00 AM.</p>
-      <p className="text-gray-500">Check current hours: <a className="underline" href="https://robinhood.com/us/en/support/articles/options-trading-hours/" target="_blank" rel="noreferrer">Robinhood options trading hours</a>.</p>
+    <div className="rounded-xl border border-tv-border p-4 flex flex-wrap gap-3 items-center justify-between">
+      <div><p className="text-sm font-semibold">Market scan</p><p className="text-xs text-gray-400">{report?'Last response '+et(report.asOf)+' ET · '+report.feed:'Waiting for a market response'}</p></div>
+      <div className="flex items-center gap-3 flex-wrap">
+        <label className="text-xs text-gray-400 flex items-center gap-2"><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> Refresh every 60s</label>
+        <button type="button" onClick={()=>void load()} disabled={loading} className="rounded-lg border border-tv-amber px-4 py-2 text-sm text-white disabled:opacity-50">{loading?'Scanning…':'Refresh scan'}</button>
+      </div>
+    </div>
+
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {[['Candidates',String(report?.callouts.length??0)],['Quick scalps',String(report?.callouts.filter(c=>c.kind==='QUICK_SCALP').length??0)],['Hold into open',String(report?.callouts.filter(c=>c.kind==='HOLD_INTO_OPEN').length??0)],['Mode','Shadow only']].map(([label,value])=>
+        <div key={label} className="rounded-xl border border-tv-border p-3"><p className="text-xs text-gray-400">{label}</p><p className="text-lg font-bold">{value}</p></div>)}
     </div>
 
     <div className="rounded-xl border border-tv-border p-4 space-y-3">
-      <h2 className="font-semibold">Hypothetical options trade — illustrative prices</h2>
-      <div className="grid grid-cols-3 gap-3 text-center">
-        <div><p className="text-xs text-gray-400">Entry cost</p><p className="text-2xl font-bold">$10</p></div>
-        <div><p className="text-xs text-gray-400">Exit proceeds</p><p className="text-2xl font-bold">$27</p></div>
-        <div><p className="text-xs text-gray-400">Hypothetical profit</p><p className="text-2xl font-bold text-emerald-400">+$17</p></div>
+      <h2 className="font-semibold">Small-account filter</h2>
+      <div className="flex flex-wrap gap-4 text-sm">
+        <label className="flex items-center gap-2">Available capital ($)<input className="w-24 bg-transparent border border-tv-border rounded px-2 py-1" type="number" min="1" max="1000000" value={budget} onChange={e=>setBudget(Math.max(0,Number(e.target.value)||0))}/></label>
+        <label className="flex items-center gap-2">Max planned risk (%)<input className="w-20 bg-transparent border border-tv-border rounded px-2 py-1" type="number" min="0.1" max="5" step="0.1" value={riskPct} onChange={e=>setRiskPct(Math.max(0.1,Math.min(5,Number(e.target.value)||0.1)))}/></label>
       </div>
-      <p className="text-xs text-gray-500">One standard contract, assuming both orders fill at the illustrated prices, before fees. A loss is also possible.</p>
+      <p className="text-xs text-gray-400">Sizing is a conservative stock-only illustration; no leverage, fractional shares, buying-power assumptions or options premiums. Neither instrument eligibility nor order fills are verified.</p>
     </div>
 
-    <div className="rounded-xl border border-tv-border p-4">
-      <h2 className="font-semibold mb-3">Proposed bot schedule</h2>
-      <table className="w-full text-sm">
-        <thead><tr className="text-left text-gray-400"><th className="py-1 pr-4 font-normal">Time (ET)</th><th className="py-1 font-normal">Bot activity</th></tr></thead>
-        <tbody>{SCHEDULE.map(([t, a]) => <tr key={t} className="border-t border-tv-border"><td className="py-1.5 pr-4 whitespace-nowrap font-mono">{t}</td><td className="py-1.5">{a}</td></tr>)}</tbody>
-      </table>
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Callout type">
+      {([['ALL','All callouts'],['QUICK_SCALP','Quick scalps'],['HOLD_INTO_OPEN','Hold into open']] as [Filter,string][]).map(([key,label])=><button type="button" key={key} onClick={()=>setFilter(key)} aria-pressed={filter===key} className={'rounded-lg border px-3 py-2 text-sm '+(filter===key?'border-tv-amber bg-white/10 text-white':'border-tv-border text-gray-400')}>{label}</button>)}
     </div>
 
-    <div className="rounded-xl border border-tv-border p-4 space-y-4">
-      <h2 className="font-semibold">Premarket Sniper configuration</h2>
-      <p className="text-xs text-gray-400">Proposed research settings — not connected to your brokerage.</p>
-      <dl className="grid gap-4 sm:grid-cols-2">
-        <Field label="Strategy direction"><div className="flex gap-2 flex-wrap">{btn('both', 'Calls & puts')}{btn('calls', 'Calls')}{btn('puts', 'Puts')}</div></Field>
-        <Field label="Earliest entry"><input type="time" value={entry} min="07:30" max="08:44" onChange={e => setEntry(e.target.value)} className="bg-transparent border border-tv-border rounded px-2 py-1" /></Field>
-        <Field label="Target exit time"><input type="time" value={exit} min="07:31" max="09:15" onChange={e => setExit(e.target.value)} className="bg-transparent border border-tv-border rounded px-2 py-1" /></Field>
-        <Field label="Maximum research trade budget ($)"><input type="number" min={1} max={20} step={1} value={budget} onChange={e => setBudget(Number(e.target.value))} className="bg-transparent border border-tv-border rounded px-2 py-1 w-24" /></Field>
-        <Field label="Order type"><b>Limit only</b></Field>
-        <Field label="Overnight holding"><b>Not intended</b></Field>
-        <Field label="Execution mode"><b>Shadow testing</b></Field>
-      </dl>
-      {!validBudget && <p role="alert" className="text-sm text-red-400">Budget must be between $1 and $20 (the bot's per-trade maximum).</p>}
-      {!validTimes && <p role="alert" className="text-sm text-red-400">Entry must be 7:30–8:44 AM and the exit after entry, no later than 9:15 AM.</p>}
-      <div className="flex items-center gap-3"><button type="button" onClick={copy} disabled={!validBudget || !validTimes} className="px-3 py-1.5 rounded-lg border border-tv-border text-sm disabled:opacity-40">Copy proposed configuration</button><span className="text-xs text-gray-400" aria-live="polite">{copied}</span></div>
-      <pre className="text-xs bg-black/30 rounded p-3 overflow-x-auto">{yaml}</pre>
+    {error&&<div role="alert" className="rounded-xl border border-rose-500/40 p-4 text-rose-300">{error}</div>}
+    {report?.session==='CLOSED'&&<div className="rounded-xl border border-tv-border p-4 text-gray-400">Equity morning research window is closed (04:00–10:00 ET). No previous-session callouts are shown as active.</div>}
+    {report&&!visible.length&&report.session!=='CLOSED'&&<div className="rounded-xl border border-tv-border p-5 space-y-2"><h2 className="font-semibold">No qualifying observations right now</h2><p className="text-sm text-gray-400">The delayed feed did not establish a qualifying setup with sufficient current-day 5-minute bars. This is an intentional no-trade state — no synthetic prices or invented opportunities.</p></div>}
+    <div className="grid gap-4 lg:grid-cols-2">{visible.map(c=><CalloutCard key={c.id} c={c} budget={budget} riskPct={riskPct}/>)}</div>
+    {report?.errors&&report.errors.length>0&&<div className="rounded-xl border border-tv-border p-3 text-xs text-amber-300">Feed issues: {report.errors.map(e=>e.symbol+': '+e.error).join(' · ')}</div>}
+    <div className="rounded-xl border border-tv-border p-4 space-y-2 text-sm">
+      <h2 className="font-semibold">Signal lifecycle</h2>
+      <p className="text-gray-400">Detect → WATCH → verify current quote and liquidity → independent confirmation → plan entry and stop → monitor → reassess before open. No entry, fill, partial profit, stop or exit is asserted without broker-confirmed execution data.</p>
+      <p className="text-gray-400">Quick scalps have a 9:25 ET review deadline. Opening holds are a separate thesis and require a fresh opening-bell assessment, not an automatic extension of a losing scalp. Neither has automatic exit enforcement.</p>
+      <p className="text-gray-400">The score describes rule alignment only, not historical win probability. Market data delay makes this page unsuitable for execution-grade scalping.</p>
+      <Link href="/premarket" className="inline-block text-tv-amber underline">Open institutional activity research report</Link>
     </div>
-
-    <div className="rounded-xl border border-tv-border p-4">
-      <h2 className="font-semibold mb-2">What the bot evaluates</h2>
-      <ul className="list-disc pl-5 text-sm space-y-1">{EVALUATES.map(x => <li key={x}>{x}</li>)}</ul>
-      <p className="text-sm text-gray-400 mt-3">The shadow test also records what each position would have shown at 9:45 and 10:00 AM, to compare exiting before the opening bell with holding through the open.</p>
-    </div>
-
-    <div className="rounded-xl border border-red-500/40 p-4 text-sm">
-      <h2 className="font-semibold mb-1">Critical safeguard</h2>
-      <p>A sell limit order does not guarantee an exit. The system must verify actual fills, flag unresolved positions, and never assume it is flat simply because it submitted a sell order.</p>
-    </div>
-
-    <p className="text-xs text-gray-500">Not financial advice. Large prints and volume proxies do not identify institutions or predict direction.</p>
+    <p className="text-xs text-gray-500">Educational decision support, not financial advice. Verify prices, asset-specific trading hours and risks independently.</p>
   </section>;
 }
