@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import ActivityResearch from '@/components/options/ActivityResearch';
 import { RefreshCw } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import LearnBox from '@/components/ui/LearnBox';
@@ -301,6 +302,7 @@ export default function CrashIntelligencePage() {
           </div>
         </div>
         <CrashSubnav />
+        <ActivityResearch long />
       </div>
 
       <StartHere />

@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { summarizeActivity,tapeActivity,type ActivityLeg } from '../lib/activity';
+const a:ActivityLeg={strike:100,side:'call',expiration:'2027-01-01',volume:400,openInterest:100,bid:1,ask:1.2};
+const b:ActivityLeg={...a,side:'put',volume:200};
+const s=summarizeActivity([a,b,a]);
+assert.equal(s.contracts,2);assert.equal(s.callVolume,400);assert.equal(s.putCallRatio,.5);assert.equal(s.estimatedCallTurnover,44000);assert.equal(s.unusual.length,2);
+assert.equal(summarizeActivity([{...a,volume:null},b]).putCallRatio,null);
+assert.equal(summarizeActivity([{...a,bid:null}]).estimatedCallTurnover,null);
+assert.equal(summarizeActivity([a]).putCallRatio,null);
+const bars=Array.from({length:12},(_,i)=>({high:101,low:99,close:100,volume:i>=7?200:100}));
+assert.equal(tapeActivity(bars)?.relativeVolume,2);assert.equal(tapeActivity(bars)?.recentDollarVolume,100000);
+assert.equal(tapeActivity(bars.slice(0,5)),null);
+console.log('Activity proxy checks passed');
