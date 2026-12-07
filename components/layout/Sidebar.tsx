@@ -70,7 +70,7 @@ const GROUPS: { title: string | null; items: NavItem[] }[] = [
       { href: '/stocks', label: 'Stocks', icon: LineChart },
       { href: '/options', label: 'Options chains', icon: Layers },
       { href: '/premarket', label: 'Premarket Intelligence', icon: LineChart },
-      { href: '/premarket-sniper', label: 'Premarket Sniper', icon: Crosshair },
+      { href: '/premarket-sniper', label: 'Pre-Market Callouts', icon: Crosshair },
       { href: '/calendar', label: 'Calendar', icon: CalendarDays },
     ],
   },

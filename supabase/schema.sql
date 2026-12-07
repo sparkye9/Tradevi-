@@ -141,3 +141,21 @@ create index if not exists crash_option_snapshots_lookup_idx
 
 alter table public.crash_option_snapshots enable row level security;
 -- No policies: only the service-role key (server) can read or write.
+
+-- Pre-Market Trade Callouts — daily record written by /api/premarket/record
+-- (Vercel Cron). Hypothetical paper callouts from the default settings; no
+-- account data. Only the server (service-role key) reads or writes it.
+create table if not exists public.premarket_callouts (
+  id bigserial primary key,
+  day date not null,
+  callout_id text not null unique,
+  symbol text not null,
+  engine text not null check (engine in ('scalp', 'hold')),
+  side text not null check (side in ('long', 'short')),
+  status text not null,
+  result jsonb,
+  callout jsonb not null,
+  recorded_at timestamptz not null default now()
+);
+create index if not exists premarket_callouts_day_idx on public.premarket_callouts (day);
+alter table public.premarket_callouts enable row level security;
