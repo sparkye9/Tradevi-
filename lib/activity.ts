@@ -3,14 +3,14 @@ export type ActivityLeg={strike:number;side:'call'|'put';expiration:string;volum
 export type ActivitySummary={contracts:number;expirations:string[];callVolume:number|null;putVolume:number|null;putCallRatio:number|null;estimatedCallTurnover:number|null;estimatedPutTurnover:number|null;pricedContracts:number;volumeCoveredContracts:number;unusual:{strike:number;side:'call'|'put';expiration:string;volume:number;openInterest:number;ratio:number}[]};
 const valid=(n:number|null):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
 export function summarizeActivity(legs:ActivityLeg[]):ActivitySummary{
-  const unique=[...new Map(legs.map(l=>[l.expiration+':'+l.side+':'+l.strike,l])).values()];
+  const unique=Array.from(new Map<string, ActivityLeg>(legs.map(l=>[l.expiration+':'+l.side+':'+l.strike,l])).values());
   const calls=unique.filter(l=>l.side==='call'),puts=unique.filter(l=>l.side==='put');
   const total=(ls:ActivityLeg[])=>ls.length&&ls.every(l=>valid(l.volume))?ls.reduce((s,l)=>s+l.volume!,0):null;
   const priced=(l:ActivityLeg)=>valid(l.volume)&&valid(l.bid)&&valid(l.ask)&&l.ask>0&&l.ask>=l.bid;
   const turnover=(ls:ActivityLeg[])=>ls.length&&ls.some(priced)?Math.round(ls.filter(priced).reduce((s,l)=>s+l.volume!*(l.bid!+l.ask!)/2*100,0)):null;
   const callVolume=total(calls),putVolume=total(puts);
   const unusual=unique.filter(l=>valid(l.volume)&&valid(l.openInterest)&&l.openInterest>=100&&l.volume>=100&&l.volume/l.openInterest>=2).map(l=>({strike:l.strike,side:l.side,expiration:l.expiration,volume:l.volume!,openInterest:l.openInterest!,ratio:l.volume!/l.openInterest!})).sort((a,b)=>b.ratio-a.ratio||b.volume-a.volume).slice(0,5);
-  return {contracts:unique.length,expirations:[...new Set(unique.map(l=>l.expiration))].sort(),callVolume,putVolume,putCallRatio:callVolume!==null&&callVolume>0&&putVolume!==null?putVolume/callVolume:null,estimatedCallTurnover:turnover(calls),estimatedPutTurnover:turnover(puts),pricedContracts:unique.filter(priced).length,volumeCoveredContracts:unique.filter(l=>valid(l.volume)).length,unusual};
+  return {contracts:unique.length,expirations:Array.from(new Set(unique.map(l=>l.expiration))).sort(),callVolume,putVolume,putCallRatio:callVolume!==null&&callVolume>0&&putVolume!==null?putVolume/callVolume:null,estimatedCallTurnover:turnover(calls),estimatedPutTurnover:turnover(puts),pricedContracts:unique.filter(priced).length,volumeCoveredContracts:unique.filter(l=>valid(l.volume)).length,unusual};
 }
 export type TapeActivity={relativeVolume:number|null;recentDollarVolume:number;vwap:number|null;priceVsVwapPct:number|null};
 export function tapeActivity(bars:{high:number;low:number;close:number;volume:number}[]):TapeActivity|null{
