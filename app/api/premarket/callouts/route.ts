@@ -40,7 +40,7 @@ function etDeadline(day: string, hour: number, minute: number): string {
 }
 function generate(symbol: string, bars: YFCandle[], now: Date): Callout[] {
   const today = sessionTime(now).day;
-  const sessionBars = bars.filter(b => etStamp(b.time).ymd === today);
+  const sessionBars = bars.filter(b => { const stamp = etStamp(b.time); return stamp.ymd === today && stamp.mins >= 240 && stamp.mins < 600; });
   // No after-the-fact candidates from yesterday. A minimum of 12 observed bars is required.
   if (sessionBars.length < 12) return [];
   const last = sessionBars[sessionBars.length - 1];
@@ -53,7 +53,7 @@ function generate(symbol: string, bars: YFCandle[], now: Date): Callout[] {
   const low = Math.min(...prior.map(b => b.low));
   const range = high - low;
   if (!(range > 0)) return [];
-  const structure = analyzeStructure(bars.slice(-100));
+  const structure = analyzeStructure(sessionBars.slice(-100));
   const recent = sessionBars.slice(-6);
   const avgVol = prior.reduce((s, b) => s + b.volume, 0) / prior.length;
   const recentVol = recent.reduce((s, b) => s + b.volume, 0) / recent.length;
