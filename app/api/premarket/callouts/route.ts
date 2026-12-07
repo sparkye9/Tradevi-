@@ -1,3 +1,4 @@
+import { tapeActivity, type TapeActivity } from '@/lib/activity';
 import { NextResponse } from 'next/server';
 import { rateLimit } from '@/lib/rateLimit';
 import { type YFCandle } from '@/lib/yahooChart';
@@ -15,7 +16,7 @@ type Callout = {
   entry: number; stop: number; target1: number; target2: number;
   observedPrice: number; observedAt: string; expiresAt: string;
   rationale: string[]; score: number; riskReward: number;
-  dataState: 'fresh' | 'delayed'; executable: false; confidenceLabel: string;
+  dataState: 'fresh' | 'delayed'; executable: false; confidenceLabel: string; tape?:TapeActivity|null;
 };
 
 const WATCH = [
@@ -89,7 +90,7 @@ function generate(symbol: string, bars: YFCandle[], now: Date): Callout[] {
     symbol, direction, status, entry, stop, observedPrice: round(last.close),
     observedAt: observedAt.toISOString(), rationale: reasons, score,
     riskReward: 2, dataState: 'fresh' as const, executable: false as const,
-    confidenceLabel: 'Unvalidated research score; not a probability',
+    confidenceLabel: 'Unvalidated research score; not a probability', tape:tapeActivity(sessionBars),
   };
   const scalp: Callout = {
     ...base, id: `${today}-${symbol}-scalp`, kind: 'QUICK_SCALP',

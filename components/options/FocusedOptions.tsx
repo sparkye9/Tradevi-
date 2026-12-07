@@ -1,9 +1,11 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { ActivityMetrics, TapeMetrics } from '@/components/options/ActivityMetrics';
+import type { ActivitySummary, TapeActivity } from '@/lib/activity';
 import type { Setup, Side } from '@/lib/focusedSetups';
 import type { TradierContract } from '@/lib/tradier';
-type Row={symbol:string;status:string;reason?:string;setup?:Setup;contract?:TradierContract;price?:number;quoteTime?:string;exitBy?:string};
+type Row={symbol:string;status:string;reason?:string;setup?:Setup;contract?:TradierContract;price?:number;quoteTime?:string;exitBy?:string;activity?:ActivitySummary|null;tape?:TapeActivity|null};
 type Report={status:string;rows:Row[];message:string;asOf:string;source:string};
 const money=(n:number)=>'$'+n.toFixed(2);
 const et=(s:string)=>new Date(s).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit',second:'2-digit'});
@@ -18,6 +20,7 @@ function TradeCard({row}:{row:Row}){
     </div>
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm"><div><p className="label">Ask ceiling*</p><b>{money(c.ask!)}</b></div><div><p className="label">Max premium risk*</p><b>{money(c.ask!*100)}</b></div><div><p className="label">Bid / ask</p><b>{money(c.bid!)} / {money(c.ask!)}</b></div><div><p className="label">Delta</p><b>{c.delta?.toFixed(2)}</b></div></div>
     <div className="rounded-xl border border-tv-border p-3 text-sm space-y-2"><p><b>Enter:</b> wait for a retest of {money(s.entry)} and a new closed candle moving {up?'up':'down'}; verify live contract quotes and spread at the broker.</p><p><b>Exit:</b> close the option if the underlying reaches {money(s.target)} or invalidates {money(s.stop)}, whichever occurs first; reassess and close no later than {row.exitBy}. No automatic exit.</p><p><b>Cancel:</b> stale quote, failed retest, price beyond planned range, or premium exceeds the ceiling.</p></div>
+    <details className="rounded-xl border border-tv-border p-3"><summary className="cursor-pointer font-semibold text-sm">Unusual activity &amp; volume</summary><div className="mt-3 space-y-3"><ActivityMetrics activity={row.activity??null}/><TapeMetrics tape={row.tape??null}/></div></details>
     <details className="text-xs text-gray-400"><summary className="cursor-pointer font-semibold">Why this setup · liquidity &amp; data</summary><div className="space-y-1 mt-2">{s.reasons.map(r=><p key={r}>{r}</p>)}<p>Volume {c.volume} · OI {c.openInterest} · underlying {row.price===undefined?'—':money(row.price)} at {row.quoteTime?et(row.quoteTime):'—'} ET</p><p>Closed bar {et(s.observedAt)} ET. Contract quote timestamps unavailable; displayed premium is not a verified executable quote.</p></div></details>
     <p className="text-[11px] text-gray-500">*100-share standard contract assumption, excluding fees. Underlying 2R is not option-premium reward/risk. Stops may fail; total premium can be lost.</p>
   </article>;

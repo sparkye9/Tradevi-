@@ -1,3 +1,4 @@
+import { tapeActivity } from '@/lib/activity';
 import { NextResponse } from 'next/server';
 import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet } from '@/lib/tradier';
 import { marketClock } from '@/lib/powerHour';
@@ -42,7 +43,7 @@ export async function GET(request:Request){
       const contract=contracts[0];
       if(Date.now()-Date.parse(q.quoteTime!)>90_000)return wait('Underlying quote expired during scan.');
       if(!contract)return wait('No affordable liquid non-0DTE contract with acceptable delta/spread in returned chain.');
-      return {symbol,status:'WATCH',setup,contract,price:q.price,quoteTime:q.quoteTime,exitBy:power?'15:20 ET':'15:50 ET'};
+      return {symbol,status:'WATCH',setup,contract,activity:chain.activity??null,tape:tapeActivity(bars),price:q.price,quoteTime:q.quoteTime,exitBy:power?'15:20 ET':'15:50 ET'};
     }catch{return wait('Provider data unavailable; no synthetic setup.');}
   }));
   return reply('SCANNED',rows);

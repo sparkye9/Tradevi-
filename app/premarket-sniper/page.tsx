@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { TapeMetrics } from '@/components/options/ActivityMetrics';
+import type { TapeActivity } from '@/lib/activity';
 
 type Callout = {
   id:string; symbol:string; kind:'QUICK_SCALP'|'HOLD_INTO_OPEN'; direction:'LONG'|'SHORT';
   status:'WATCH'|'PREPARE'|'INVALIDATED'; entry:number;stop:number;target1:number;target2:number;
   observedPrice:number;observedAt:string;expiresAt:string;rationale:string[];
-  score:number;riskReward:number;dataState:'fresh'|'delayed';executable:false;confidenceLabel:string;
+  score:number;riskReward:number;dataState:'fresh'|'delayed';executable:false;confidenceLabel:string; tape?:TapeActivity|null;
 };
 type Report = {
   schema:string;asOf:string;mode:string;feed:string;session:string;
@@ -41,6 +43,7 @@ function CalloutCard({c,budget,riskPct}:{c:Callout;budget:number;riskPct:number}
       <ul className="list-disc pl-4 space-y-1">{c.rationale.map(r=><li key={r}>{r}</li>)}</ul>
       <p className="pt-2 text-gray-400">Hypothetical account sizing (shares, not options): {affordable?shares+' share(s)':'Not affordable within the cash and risk limits.'} No short-sale margin assumptions included.</p>
     </div>
+    <details className="rounded-xl border border-tv-border p-3"><summary className="text-sm font-semibold cursor-pointer">Unusual tape activity</summary><div className="mt-3"><TapeMetrics tape={c.tape??null}/></div></details>
     <p className="text-xs text-amber-300">PREPARE is not a confirmed entry. Verify current bid/ask, market hours and broker eligibility.</p>
   </article>;
 }

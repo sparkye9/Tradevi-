@@ -1,3 +1,4 @@
+import { summarizeActivity, type ActivitySummary } from './activity';
 // lib/tradier.ts — Tradier API options fetcher
 
 export interface TradierContract {
@@ -19,6 +20,7 @@ export interface TradierContract {
 
 export interface TradierOptionsResult {
   contracts: TradierContract[];
+  activity?: ActivitySummary;
   sourceError?: string;
   source: string;
   lastUpdated: string;
@@ -213,7 +215,7 @@ export async function fetchTradierOptions(
 
   contracts.sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0));
 
-  return { contracts, source: 'Tradier', lastUpdated: now };
+  return { contracts, source: 'Tradier', lastUpdated: now, activity:summarizeActivity(allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,side:o.option_type==='call'?'call':'put',expiration:o.expiration_date,volume:o.volume??null,openInterest:o.open_interest??null,bid:o.bid??null,ask:o.ask??null}))) };
 }
 
 type QuoteRow = {

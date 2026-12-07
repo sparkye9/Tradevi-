@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import ActivityResearch from '@/components/options/ActivityResearch';
 import ClientOnly from '@/components/ClientOnly';
 import { NumberField, Stat, Notice, usd } from '@/components/ui/Form';
 import { useWorkspaceStore, PREMARKET_ITEMS } from '@/store/workspaceStore';
@@ -184,6 +185,7 @@ export default function CommandCenterPage() {
         <p className="text-sm text-gray-500 mt-1">Prepare, trade, review. Checklists and notes are saved in this browser.</p>
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">{[['/premarket-sniper','Pre-Market Sniper','Scalp or hold into open'],['/calls','Calls','Bullish setups'],['/puts','Puts','Bearish setups'],['/power-hour','Power Hour','Afternoon callouts'],['/crash-intelligence','Crash','Stress and tail risk']].map(([href,title,desc])=><Link key={href} href={href} className="card card-hover"><h2 className="font-bold">{title}</h2><p className="text-xs text-gray-400 mt-1">{desc}</p></Link>)}</div>
+      <ActivityResearch />
       <ClientOnly fallback={<div className="h-64 skeleton" />}><Center /></ClientOnly>
       <details className="card"><summary className="cursor-pointer font-semibold">Tools &amp; settings</summary><div className="flex flex-wrap gap-2 mt-3">{[['/settings','Settings'],['/risk','Risk'],['/journal','Journal'],['/prop-firms','Accounts'],['/calendar','Calendar'],['/market-structure','Market structure'],['/futures/backtest','Backtest']].map(([href,label])=><Link className="btn" key={href} href={href}>{label}</Link>)}</div></details>
     </div>
