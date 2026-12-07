@@ -7,12 +7,12 @@ type Callout = {
   id:string; symbol:string; kind:'QUICK_SCALP'|'HOLD_INTO_OPEN'; direction:'LONG'|'SHORT';
   status:'WATCH'|'PREPARE'|'INVALIDATED'; entry:number;stop:number;target1:number;target2:number;
   observedPrice:number;observedAt:string;expiresAt:string;rationale:string[];
-  score:number;riskReward:number;dataState:'delayed';executable:false;confidenceLabel:string;
+  score:number;riskReward:number;dataState:'fresh'|'delayed';executable:false;confidenceLabel:string;
 };
 type Report = {
   schema:string;asOf:string;mode:string;feed:string;session:string;
   callouts:Callout[];watchlist:{symbol:string;name:string}[];
-  errors?:{symbol:string;error:string}[];notes:string[];
+  errors?:{symbol:string;error:string}[];notes:string[];market?:{symbol:string;name:string;price:number|null;quoteTime:string|null;fresh:boolean;status:string;reason:string}[];
 };
 type Filter='ALL'|'QUICK_SCALP'|'HOLD_INTO_OPEN';
 const money=(n:number)=>Number.isFinite(n)?'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
@@ -24,7 +24,7 @@ function CalloutCard({c,budget,riskPct}:{c:Callout;budget:number;riskPct:number}
   return <article className="rounded-xl border border-tv-border p-4 space-y-3 bg-white/[0.02]">
     <div className="flex gap-2 items-start justify-between flex-wrap">
       <div><h3 className="text-lg font-bold">{c.symbol} <span className={c.direction==='LONG'?'text-emerald-400':'text-rose-400'}>{c.direction}</span></h3><p className="text-xs text-gray-400">{c.kind==='QUICK_SCALP'?'Quick scalp · exit before open':'Small starter · conditional hold into open'}</p></div>
-      <span className="rounded-lg border border-amber-500/30 text-amber-300 px-2 py-1 text-xs">{c.status} · DELAYED DATA</span>
+      <span className="rounded-lg border border-amber-500/30 text-amber-300 px-2 py-1 text-xs">{c.status} · {c.dataState==='fresh'?'FRESH QUOTE':'DELAYED DATA'}</span>
     </div>
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
       <div><p className="text-xs text-gray-500">Proposed limit area</p><b>{money(c.entry)}</b></div>
@@ -41,7 +41,7 @@ function CalloutCard({c,budget,riskPct}:{c:Callout;budget:number;riskPct:number}
       <ul className="list-disc pl-4 space-y-1">{c.rationale.map(r=><li key={r}>{r}</li>)}</ul>
       <p className="pt-2 text-gray-400">Hypothetical account sizing (shares, not options): {affordable?shares+' share(s)':'Not affordable within the cash and risk limits.'} No short-sale margin assumptions included.</p>
     </div>
-    <p className="text-xs text-amber-300">Not executable: verify an independent current quote, spread, market hours, news and fill before considering any trade. This is not a live entry trigger.</p>
+    <p className="text-xs text-amber-300">PREPARE is not a confirmed entry. Verify current bid/ask, market hours and broker eligibility.</p>
   </article>;
 }
 
@@ -52,7 +52,7 @@ export default function PremarketSniperPage(){
   const [filter,setFilter]=useState<Filter>('ALL');
   const [budget,setBudget]=useState(35);
   const [riskPct,setRiskPct]=useState(2);
-  const [auto,setAuto]=useState(false);
+  const [auto,setAuto]=useState(true);
   const load=useCallback(async()=>{
     setLoading(true);setError('');
     try{
@@ -65,28 +65,28 @@ export default function PremarketSniperPage(){
     finally{setLoading(false);}
   },[]);
   useEffect(()=>{void load();},[load]);
-  useEffect(()=>{if(!auto)return;const timer=setInterval(()=>void load(),60000);return()=>clearInterval(timer);},[auto,load]);
+  useEffect(()=>{if(!auto)return;const timer=setInterval(()=>void load(),15000);return()=>clearInterval(timer);},[auto,load]);
   const visible=(report?.callouts||[]).filter(c=>filter==='ALL'||c.kind===filter);
   return <section className="space-y-5 max-w-6xl">
     <header className="space-y-2">
       <p className="text-xs uppercase tracking-widest text-tv-amber">TradeV · Market preparation</p>
       <h1 className="text-2xl font-bold">Pre-Market Trade Callouts</h1>
-      <p className="text-gray-400">Find early quick scalp setups and conditional small entries that may continue through the 9:30 AM ET opening bell. Observations only; no broker connection or automated orders.</p>
+      <p className="text-gray-400">Find early quick scalp setups and conditional small entries that may continue through the 9:30 AM ET opening bell. Freshness-gated market data; manual orders only.</p>
       <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm text-amber-200">
-        RESEARCH / SHADOW MODE — Yahoo data may be delayed. WATCH means a setup was observed in historical bars, never that a live order should be placed.
+        MANUAL TRADE CALLOUTS — Tradier production feed. PREPARE requires a recent quote and aligned setup; confirm entry and spread manually.
       </div>
     </header>
 
     <div className="rounded-xl border border-tv-border p-4 flex flex-wrap gap-3 items-center justify-between">
       <div><p className="text-sm font-semibold">Market scan</p><p className="text-xs text-gray-400">{report?'Last response '+et(report.asOf)+' ET · '+report.feed:'Waiting for a market response'}</p></div>
       <div className="flex items-center gap-3 flex-wrap">
-        <label className="text-xs text-gray-400 flex items-center gap-2"><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> Refresh every 60s</label>
+        <label className="text-xs text-gray-400 flex items-center gap-2"><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> Refresh every 15s</label>
         <button type="button" onClick={()=>void load()} disabled={loading} className="rounded-lg border border-tv-amber px-4 py-2 text-sm text-white disabled:opacity-50">{loading?'Scanning…':'Refresh scan'}</button>
       </div>
     </div>
 
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      {[['Candidates',String(report?.callouts.length??0)],['Quick scalps',String(report?.callouts.filter(c=>c.kind==='QUICK_SCALP').length??0)],['Hold into open',String(report?.callouts.filter(c=>c.kind==='HOLD_INTO_OPEN').length??0)],['Mode','Shadow only']].map(([label,value])=>
+      {[['Candidates',String(report?.callouts.length??0)],['Quick scalps',String(report?.callouts.filter(c=>c.kind==='QUICK_SCALP').length??0)],['Hold into open',String(report?.callouts.filter(c=>c.kind==='HOLD_INTO_OPEN').length??0)],['Mode','Manual callouts']].map(([label,value])=>
         <div key={label} className="rounded-xl border border-tv-border p-3"><p className="text-xs text-gray-400">{label}</p><p className="text-lg font-bold">{value}</p></div>)}
     </div>
 
@@ -105,14 +105,15 @@ export default function PremarketSniperPage(){
 
     {error&&<div role="alert" className="rounded-xl border border-rose-500/40 p-4 text-rose-300">{error}</div>}
     {report?.session==='CLOSED'&&<div className="rounded-xl border border-tv-border p-4 text-gray-400">Equity morning research window is closed (04:00–10:00 ET). No previous-session callouts are shown as active.</div>}
-    {report&&!visible.length&&report.session!=='CLOSED'&&<div className="rounded-xl border border-tv-border p-5 space-y-2"><h2 className="font-semibold">No qualifying observations right now</h2><p className="text-sm text-gray-400">The delayed feed did not establish a qualifying setup with sufficient current-day 5-minute bars. This is an intentional no-trade state — no synthetic prices or invented opportunities.</p></div>}
+    {report&&!visible.length&&report.session!=='CLOSED'&&<div className="rounded-xl border border-tv-border p-5 space-y-2"><h2 className="font-semibold">No qualifying observations right now</h2><p className="text-sm text-gray-400">No qualifying fresh setup. See each ticker's feed and setup status below. This is an intentional no-trade state — no synthetic prices or invented opportunities.</p></div>}
+    {report?.market&&<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{report.market.map(m=><div key={m.symbol} className="rounded-xl border border-tv-border p-3"><div className="flex justify-between"><b>{m.symbol}</b><span>{m.status}</span></div><p>{m.price===null?'No quote':money(m.price)} · {m.fresh?'Recent trade':'Unavailable / stale'}</p><p className="text-xs text-gray-400">{m.reason}</p></div>)}</div>}
     <div className="grid gap-4 lg:grid-cols-2">{visible.map(c=><CalloutCard key={c.id} c={c} budget={budget} riskPct={riskPct}/>)}</div>
     {report?.errors&&report.errors.length>0&&<div className="rounded-xl border border-tv-border p-3 text-xs text-amber-300">Feed issues: {report.errors.map(e=>e.symbol+': '+e.error).join(' · ')}</div>}
     <div className="rounded-xl border border-tv-border p-4 space-y-2 text-sm">
       <h2 className="font-semibold">Signal lifecycle</h2>
       <p className="text-gray-400">Detect → WATCH → verify current quote and liquidity → independent confirmation → plan entry and stop → monitor → reassess before open. No entry, fill, partial profit, stop or exit is asserted without broker-confirmed execution data.</p>
       <p className="text-gray-400">Quick scalps have a 9:25 ET review deadline. Opening holds are a separate thesis and require a fresh opening-bell assessment, not an automatic extension of a losing scalp. Neither has automatic exit enforcement.</p>
-      <p className="text-gray-400">The score describes rule alignment only, not historical win probability. Market data delay makes this page unsuitable for execution-grade scalping.</p>
+      <p className="text-gray-400">The score describes rule alignment only, not historical win probability. Quote freshness is checked; provider entitlement, spread and execution must still be verified.</p>
       <Link href="/premarket" className="inline-block text-tv-amber underline">Open institutional activity research report</Link>
     </div>
     <p className="text-xs text-gray-500">Educational decision support, not financial advice. Verify prices, asset-specific trading hours and risks independently.</p>
