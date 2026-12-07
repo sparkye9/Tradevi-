@@ -101,12 +101,13 @@ export type OptionRow = {
 
 export async function fetchChain(symbol: string, expiration: string, token: string): Promise<OptionRow[]> {
   const chainData = await tradierGet<{
-    options: { option: OptionRow[] } | null;
+    options: { option: OptionRow[] | OptionRow } | null;
   }>(
     `/markets/options/chains?symbol=${encodeURIComponent(symbol)}&expiration=${expiration}&greeks=true`,
     token
   );
-  return chainData.options?.option ?? [];
+  const raw=chainData.options?.option;
+  return Array.isArray(raw)?raw:raw?[raw]:[];
 }
 
 export async function fetchTradierOptions(
@@ -128,9 +129,10 @@ export async function fetchTradierOptions(
   let expirations: string[];
   try {
     const expData = await tradierGet<{
-      expirations: { date: string[] } | null;
+      expirations: { date: string[] | string } | null;
     }>(`/markets/options/expirations?symbol=${encodeURIComponent(symbol)}`, token);
-    expirations = expData.expirations?.date ?? [];
+    const raw=expData.expirations?.date;
+    expirations=Array.isArray(raw)?raw:raw?[raw]:[];
   } catch (err) {
     return {
       contracts: [],

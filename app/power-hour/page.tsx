@@ -1,4 +1,5 @@
 'use client';
+import MarketWatch from '@/components/options/MarketWatch';
 import FocusedOptions from '@/components/options/FocusedOptions';
 import LearnBox from '@/components/ui/LearnBox';
 import PowerHourFutures from '@/components/futures/PowerHourFutures';
@@ -499,7 +500,7 @@ function PowerHourContent() {
 export default function PowerHourPage() {
   return (
     <ClientOnly fallback={<div className="skeleton h-40 w-full max-w-6xl rounded-2xl" />}>
-      <div className="space-y-5"><div className="grid gap-5 xl:grid-cols-2"><FocusedOptions side="call" power/><FocusedOptions side="put" power/></div><details className="card"><summary className="cursor-pointer font-semibold">Additional futures and tape research</summary><div className="mt-4"><PowerHourContent /></div></details></div>
+      <div className="space-y-5"><div className="grid gap-5 xl:grid-cols-2"><FocusedOptions side="call" power/><FocusedOptions side="put" power/></div><MarketWatch /><section className="space-y-3"><h2 className="text-lg font-bold">Futures and tape research</h2><PowerHourContent /></section></div>
     </ClientOnly>
   );
 }

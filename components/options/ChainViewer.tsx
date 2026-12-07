@@ -50,11 +50,11 @@ function isItm(side: Side, strike: number, underlying: number | null): boolean {
   return side === 'call' ? strike < underlying : strike > underlying;
 }
 
-export default function ChainViewer({ picks }: { picks: string[] }) {
+export default function ChainViewer({ picks, initialSide='call' }: { picks: string[]; initialSide?:Side }) {
   const [input, setInput] = useState('SPY');
   const [symbol, setSymbol] = useState('SPY');
   const [expiration, setExpiration] = useState<string | null>(null);
-  const [side, setSide] = useState<Side>('call');
+  const [side, setSide] = useState<Side>(initialSide);
   const [data, setData] = useState<ChainResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);

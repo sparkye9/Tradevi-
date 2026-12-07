@@ -114,7 +114,7 @@ export async function GET(request: Request) {
  const now=new Date(), clock=sessionTime(now), token=getToken();
  const closed=clock.minutes<240||clock.minutes>=600||['Sat','Sun'].includes(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short'}).format(now));
  const sandbox=process.env.TRADIER_ENV==='sandbox';
- const quoteResult= !closed && token && !sandbox ? await fetchTradierQuotes(WATCH.map(w=>w.symbol)) : null;
+ const quoteResult= token && !sandbox ? await fetchTradierQuotes(WATCH.map(w=>w.symbol)) : null;
  const results=await Promise.all(WATCH.map(async item=>{
   const q=quoteResult?.quotes.find(x=>x.symbol===item.symbol);
   const age=q?.quoteTime?(now.getTime()-Date.parse(q.quoteTime))/1000:Infinity;
