@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import Link from 'next/link';
 
 type Row = { symbol: string; source: string; feed_status: string; features: Record<string, unknown>; flow: Record<string, unknown>; quality: Record<string, unknown>; radar: Record<string, unknown> };
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -27,7 +28,7 @@ export default function PremarketPage() {
     } catch(e) { setError(e instanceof Error?e.message:'Unable to read report.'); }
   }
   return <section className="space-y-5 max-w-6xl">
-    <header><h1 className="text-2xl font-bold">Premarket Intelligence</h1><p className="text-gray-400 mt-2">Research-only observation of early-session activity. No live feed or order connection.</p></header>
+    <header><h1 className="text-2xl font-bold">Premarket Intelligence</h1><p className="text-gray-400 mt-2">Research-only observation of early-session activity. No live feed or order connection.</p><Link href="/market-hours" className="text-sm text-tv-purple">Overnight & market hours</Link><p className="text-xs text-gray-400 mt-2">Imported reports cover premarket observations from 4 AM; overnight activity is a separate session and is not included in this volume.</p></header>
     <div className="rounded-xl border border-tv-border p-4 space-y-2">
       <label htmlFor="report" className="font-semibold block">Import a market-observation report</label>
       <input id="report" type="file" accept=".json,application/json" onChange={e=>void load(e.target.files?.[0])} className="text-sm max-w-full"/>

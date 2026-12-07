@@ -16,6 +16,7 @@
  * variable (see FRESHNESS_ENV_VARS). Futures / FX / crypto rows are
  * classified by lib/quoteFreshness.ts, not here.
  */
+import { exchangeOvernight } from '../extendedHours';
 import { EXCHANGES, normalizeExchange, type CanonicalExchange } from '../securities/exchanges';
 import { curatedSecurity, lifecycleFor, type LifecycleRecord } from '../securities/registry';
 import { equitySession, etWallClock, tradingDaysBetween, type EquitySessionInfo } from './session';
@@ -192,6 +193,11 @@ export function assessQuote(q: QuoteInput, now: Date = new Date(), limits: Fresh
     return result('stale', ageSec, limits.maxDeclaredDelaySec, `Provider delay ${fmtAge(delay)} exceeds the ${fmtAge(limits.maxDeclaredDelaySec)} limit.`);
   }
 
+  // The ordinary US equity feeds have not been certified for the new exchange night session.
+  // Do not expose the prior close or a recent but venue-unverified print as a usable overnight signal.
+  if (exchangeOvernight(now)) {
+    return result('unverified', ageSec, null, '23/5 exchange overnight window: provider coverage and execution venue not verified. Do not use this price for overnight signals.');
+  }
   const tradeDay = etWallClock(new Date(ts)).ymd;
   // Trading sessions between the quote's day and the most recent completed one.
   const sessionsBehind = tradingDaysBetween(tradeDay, sess.lastCompletedSession);
