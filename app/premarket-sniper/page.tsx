@@ -1,10 +1,14 @@
 'use client';
 import { useState } from 'react';
+import Link from 'next/link';
 
 // TradeV Premarket Sniper — strategy specification and shadow-mode settings.
 // Not connected to any brokerage. The bot runs this strategy in shadow mode only.
 
 const SCHEDULE: [string, string][] = [
+  ['8:00 PM (prior evening)', 'Robinhood overnight equity research (eligible symbols)'],
+  ['8:15 PM (prior evening)', 'Index options session: research only; not part of morning Sniper'],
+  ['9:00 PM (prior evening)', 'Nasdaq / NYSE Arca overnight equities: research context'],
   ['3:00 AM', 'Analyze London and overnight market activity'],
   ['4:00 AM', 'Begin equity premarket monitoring'],
   ['6:00 AM', 'Identify unusual volume and developing structure'],
@@ -62,7 +66,8 @@ export default function PremarketSniperPage() {
     </header>
 
     <div className="rounded-xl border border-tv-border p-4 text-sm text-gray-300 space-y-1">
-      <p>Robinhood supports premarket stock and ETF options trading from <b>7:30 AM to 9:25 AM ET</b> using extended-hours limit orders. Certain index options, including XSP, have earlier sessions that can include 7:00 AM.</p>
+      <p>Robinhood supports premarket stock and ETF options trading from <b>7:30 AM to 9:25 AM ET</b> using extended-hours limit orders. SPX, XSP, VIX and RUT have a separate 8:15 PM–9:25 AM overnight session. Stock/ETF options do not generally trade at 9 PM.</p>
+      <p><Link href="/market-hours" className="text-tv-purple underline">View overnight and broker session clocks</Link>. This configuration remains morning-only.</p>
       <p className="text-gray-500">Check current hours: <a className="underline" href="https://robinhood.com/us/en/support/articles/options-trading-hours/" target="_blank" rel="noreferrer">Robinhood options trading hours</a>.</p>
     </div>
 
