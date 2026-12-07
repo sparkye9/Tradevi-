@@ -3,7 +3,7 @@ export type ActivityLeg={strike:number;side:'call'|'put';expiration:string;volum
 export type ActivitySummary={contracts:number;expirations:string[];callVolume:number|null;putVolume:number|null;putCallRatio:number|null;estimatedCallTurnover:number|null;estimatedPutTurnover:number|null;pricedContracts:number;volumeCoveredContracts:number;unusual:{strike:number;side:'call'|'put';expiration:string;volume:number;openInterest:number;ratio:number}[]};
 const valid=(n:number|null):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
 export function summarizeActivity(legs:ActivityLeg[]):ActivitySummary{
-  const unique=Array.from(new Map(legs.map(l=>[l.expiration+':'+l.side+':'+l.strike,l] as [string,ActivityLeg])).values());
+  const unique=Array.from(new Map<string, ActivityLeg>(legs.map(l=>[l.expiration+':'+l.side+':'+l.strike,l])).values());
   const calls=unique.filter(l=>l.side==='call'),puts=unique.filter(l=>l.side==='put');
   const total=(ls:ActivityLeg[])=>ls.length&&ls.every(l=>valid(l.volume))?ls.reduce((s,l)=>s+l.volume!,0):null;
   const priced=(l:ActivityLeg)=>valid(l.volume)&&valid(l.bid)&&valid(l.ask)&&l.ask>0&&l.ask>=l.bid;
