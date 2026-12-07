@@ -71,6 +71,7 @@ const GROUPS: { title: string | null; items: NavItem[] }[] = [
       { href: '/options', label: 'Options chains', icon: Layers },
       { href: '/premarket', label: 'Premarket Intelligence', icon: LineChart },
       { href: '/premarket-sniper', label: 'Trade Callouts', icon: Crosshair },
+      { href: '/premarket-callouts', label: 'Callouts: two engines', icon: Crosshair },
       { href: '/calendar', label: 'Calendar', icon: CalendarDays },
     ],
   },

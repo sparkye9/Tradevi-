@@ -1,6 +1,6 @@
 /**
  * Server-side loader: fetches free data, picks the morning to show and runs
- * the engines. Used by /api/premarket/callouts and the daily record cron.
+ * the engines. Used by /api/premarket/engine and the daily record cron.
  */
 import { equitySession } from '../marketData/session';
 import type { CalloutConfig } from './config';
