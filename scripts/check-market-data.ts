@@ -10,6 +10,7 @@ import {
   type FreshnessLimits,
   type QuoteInput,
 } from '../lib/marketData/freshness';
+import { extendedHours } from '../lib/extendedHours';
 import { equitySession, previousTradingDay, tradingDaysBetween } from '../lib/marketData/session';
 import { CURATED_TICKERS, CURATED_UNIVERSE, isInactive, partitionUniverse } from '../lib/securities/registry';
 import { exchangeFromTradier, exchangeFromYahoo, tradingViewSymbol } from '../lib/securities/exchanges';
@@ -65,6 +66,26 @@ check('session: trading days Wed→Fri over Thanksgiving = 1', tradingDaysBetwee
   const s = equitySession(Z('2026-10-15T12:00:00Z'));
   check('session: pre-market last completed session is yesterday', s.lastCompletedSession === '2026-10-14');
 }
+
+// ─── 23/5 schedule and overnight data safety ──────────────────────────────
+const hours = (iso:string) => extendedHours(Z(iso));
+const state = (iso:string,id:string) => hours(iso).find(r=>r.id===id)?.state;
+check('23/5 pre-launch Sunday night closed', state('2026-11-30T02:00:00Z','exchange')==='CLOSED');
+check('23/5 launch at 9 PM Sunday EST', state('2026-12-07T02:00:00Z','exchange')==='OVERNIGHT');
+check('23/5 before launch 8:59 PM closed', state('2026-12-07T01:59:00Z','exchange')==='CLOSED');
+check('23/5 Sunday trading date is Monday', hours('2026-12-07T02:00:00Z')[0].tradingDate==='2026-12-07');
+check('Robinhood ATS 8 PM, index still closed', state('2026-12-07T01:00:00Z','rh-equity')==='OVERNIGHT' && state('2026-12-07T01:00:00Z','rh-index')==='CLOSED');
+check('Robinhood index 8:15 PM, equity options closed', state('2026-12-07T01:15:00Z','rh-index')==='OVERNIGHT' && state('2026-12-07T01:15:00Z','rh-option')==='CLOSED');
+check('Monday 4 AM changes to premarket', state('2026-12-07T09:00:00Z','exchange')==='PRE');
+check('Monday 7:30 AM eligible options', state('2026-12-07T12:30:00Z','rh-option')==='PRE');
+check('Monday 9:25 AM options pause', state('2026-12-07T14:25:00Z','rh-option')==='CLOSED' && state('2026-12-07T14:25:00Z','rh-index')==='CLOSED');
+check('Monday 9:30 AM regular', state('2026-12-07T14:30:00Z','exchange')==='REGULAR');
+check('Monday 8 PM exchange pause', state('2026-12-08T01:00:00Z','exchange')==='PAUSE' && state('2026-12-08T01:00:00Z','rh-equity')==='OVERNIGHT');
+check('Friday 9 PM closed', state('2026-12-12T02:00:00Z','exchange')==='CLOSED');
+check('Christmas Eve 9 PM closed before holiday', state('2026-12-25T02:00:00Z','exchange')==='CLOSED');
+check('DST 9 PM exchange window', state('2027-03-15T01:00:00Z','exchange')==='OVERNIGHT');
+check('Overnight ordinary feed prior close is not usable', !assess('2026-12-07T02:01:00Z',q({at:'2026-12-04T21:00:00Z'})).usable);
+check('Overnight fresh timestamp alone cannot verify feed coverage', assess('2026-12-07T02:01:00Z',q({at:'2026-12-07T02:00:50Z'})).state==='unverified');
 
 // ─── Registry and exchanges ────────────────────────────────────────────────
 check('registry: EA is inactive', isInactive('ea'));
