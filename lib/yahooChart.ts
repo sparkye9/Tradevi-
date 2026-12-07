@@ -29,13 +29,14 @@ export async function fetchYahooCandles(
   symbol: string,
   period = '3mo',
   interval = '1d',
+  includePrePost = false,
 ): Promise<{ candles: YFCandle[]; dataSource: 'yahoo_delayed' }> {
   const yfInterval = YF_INTERVAL_MAP[interval] ?? '1d';
   const days = PERIOD_TO_DAYS[period] ?? 90;
   const now  = Math.floor(Date.now() / 1000);
   const from = now - days * 86400;
 
-  const url = `${YF_BASE}/${encodeURIComponent(symbol)}?period1=${from}&period2=${now}&interval=${yfInterval}&includePrePost=false`;
+  const url = `${YF_BASE}/${encodeURIComponent(symbol)}?period1=${from}&period2=${now}&interval=${yfInterval}&includePrePost=${includePrePost ? 'true' : 'false'}`;
 
   const res = await fetch(url, {
     headers: {
