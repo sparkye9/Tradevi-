@@ -70,7 +70,7 @@ export default function PremarketSniperPage(){
   return <section className="space-y-5 max-w-6xl">
     <header className="space-y-2">
       <p className="text-xs uppercase tracking-widest text-tv-amber">TradeV · Market preparation</p>
-      <h1 className="text-2xl font-bold">Pre-Market Trade Callouts</h1>
+      <h1 className="text-2xl font-bold">Pre-Market Sniper</h1>
       <p className="text-gray-400">Find early quick scalp setups and conditional small entries that may continue through the 9:30 AM ET opening bell. Freshness-gated market data; manual orders only.</p>
       <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm text-amber-200">
         MANUAL TRADE CALLOUTS — Tradier production feed. PREPARE requires a recent quote and aligned setup; confirm entry and spread manually.
@@ -106,8 +106,10 @@ export default function PremarketSniperPage(){
     {error&&<div role="alert" className="rounded-xl border border-rose-500/40 p-4 text-rose-300">{error}</div>}
     {report?.session==='CLOSED'&&<div className="rounded-xl border border-tv-border p-4 text-gray-400">Equity morning research window is closed (04:00–10:00 ET). No previous-session callouts are shown as active.</div>}
     {report&&!visible.length&&report.session!=='CLOSED'&&<div className="rounded-xl border border-tv-border p-5 space-y-2"><h2 className="font-semibold">No qualifying observations right now</h2><p className="text-sm text-gray-400">No qualifying fresh setup. See each ticker's feed and setup status below. This is an intentional no-trade state — no synthetic prices or invented opportunities.</p></div>}
-    {report?.market&&<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{report.market.map(m=><div key={m.symbol} className="rounded-xl border border-tv-border p-3"><div className="flex justify-between"><b>{m.symbol}</b><span>{m.status}</span></div><p>{m.price===null?'No quote':money(m.price)} · {m.fresh?'Recent trade':'Unavailable / stale'}</p><p className="text-xs text-gray-400">{m.reason}</p></div>)}</div>}
     <div className="grid gap-4 lg:grid-cols-2">{visible.map(c=><CalloutCard key={c.id} c={c} budget={budget} riskPct={riskPct}/>)}</div>
+    <details className="rounded-xl border border-tv-border p-3"><summary className="cursor-pointer text-sm font-semibold">Market scan diagnostics</summary><div className="mt-3">
+    {report?.market&&<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{report.market.map(m=><div key={m.symbol} className="rounded-xl border border-tv-border p-3"><div className="flex justify-between"><b>{m.symbol}</b><span>{m.status}</span></div><p>{m.price===null?'No quote':money(m.price)} · {m.fresh?'Recent trade':'Unavailable / stale'}</p><p className="text-xs text-gray-400">{m.reason}</p></div>)}</div>}
+    </div></details>
     {report?.errors&&report.errors.length>0&&<div className="rounded-xl border border-tv-border p-3 text-xs text-amber-300">Feed issues: {report.errors.map(e=>e.symbol+': '+e.error).join(' · ')}</div>}
     <div className="rounded-xl border border-tv-border p-4 space-y-2 text-sm">
       <h2 className="font-semibold">Signal lifecycle</h2>
