@@ -23,7 +23,7 @@ export async function GET(request:Request){
   const rows=await Promise.all(symbols.map(async symbol=>{
     const wait=(reason:string)=>({symbol,status:'WAIT',reason});
     const q=quotes.quotes.find(x=>x.symbol===symbol),age=q?.quoteTime?(now.getTime()-Date.parse(q.quoteTime))/1000:Infinity;
-    if(!q||q.price===null||age<0||age>90)return wait('No recent underlying trade.');
+    if(!q||q.price===null||!Number.isFinite(q.price)||q.price<=0||!Number.isFinite(age)||age<0||age>90)return wait('No recent underlying trade.');
     try{
       const end=String(Math.floor(stamp.mins/60)).padStart(2,'0')+':'+String(stamp.mins%60).padStart(2,'0');
       const result=await tradierGet<{series:{data:Row[]|Row}|null}>('/markets/timesales?symbol='+symbol+'&interval=1min&start='+encodeURIComponent(stamp.ymd+' 09:30')+'&end='+encodeURIComponent(stamp.ymd+' '+end)+'&session_filter=open',token);
@@ -37,9 +37,10 @@ export async function GET(request:Request){
       if(sign*(q.price-setup.stop)<=0||sign*(q.price-setup.entry)>risk*1.5)return wait('Underlying has invalidated setup or moved too far.');
       const chain=await fetchTradierOptions(symbol,{minDelta:0.30,maxDelta:0.70,pennyMode:true});
       if(chain.sourceError)return wait(chain.sourceError);
-      const contracts=chain.contracts.filter(c=>c.type===side&&c.bid!=null&&c.ask!=null&&c.bid>0&&c.ask>=c.bid&&c.ask>=0.10&&c.ask*100<=budget&&c.ask-c.bid<=Math.min(0.10,c.ask*0.20)&&c.delta!=null&&Math.abs(c.delta)>=0.30&&Math.abs(c.delta)<=0.70&&(c.volume??0)>=50&&(c.openInterest??0)>=100&&c.expiration>stamp.ymd);
+      const contracts=chain.contracts.filter(c=>c.type===side&&c.bid!=null&&c.ask!=null&&Number.isFinite(c.bid)&&Number.isFinite(c.ask)&&c.bid>0&&c.ask>=c.bid&&c.ask>=0.10&&c.ask*100<=budget&&c.ask-c.bid<=Math.min(0.10,c.ask*0.20)&&c.delta!=null&&Math.abs(c.delta)>=0.30&&Math.abs(c.delta)<=0.70&&(c.volume??0)>=50&&(c.openInterest??0)>=100&&c.expiration>stamp.ymd);
       contracts.sort((a,b)=>Math.abs(Math.abs(a.delta!)-0.5)-Math.abs(Math.abs(b.delta!)-0.5)||(a.ask!-a.bid!)-(b.ask!-b.bid!));
       const contract=contracts[0];
+      if(Date.now()-Date.parse(q.quoteTime!)>90_000)return wait('Underlying quote expired during scan.');
       if(!contract)return wait('No affordable liquid non-0DTE contract with acceptable delta/spread in returned chain.');
       return {symbol,status:'WATCH',setup,contract,price:q.price,quoteTime:q.quoteTime,exitBy:power?'15:20 ET':'15:50 ET'};
     }catch{return wait('Provider data unavailable; no synthetic setup.');}

@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { Setup, Side } from '@/lib/focusedSetups';
 import type { TradierContract } from '@/lib/tradier';
@@ -24,7 +24,11 @@ function TradeCard({row}:{row:Row}){
 }
 export default function FocusedOptions({side,power=false}:{side:Side;power?:boolean}){
   const [budget,setBudget]=useState('50'),[report,setReport]=useState<Report|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('');
-  const load=useCallback(async(signal?:AbortSignal)=>{
+  const request=useRef<AbortController|null>(null);
+  const [auto,setAuto]=useState(true);
+  const [now,setNow]=useState(0);
+  const load=useCallback(async()=>{
+    request.current?.abort();const controller=new AbortController();request.current=controller;const signal=controller.signal;
     setLoading(true);setError('');setReport(null);
     try{const r=await fetch('/api/options/callouts?side='+side+'&window='+(power?'power':'regular')+'&budget='+encodeURIComponent(budget),{cache:'no-store',signal});
       if(!r.ok)throw new Error('Scan unavailable ('+r.status+').');
@@ -33,14 +37,17 @@ export default function FocusedOptions({side,power=false}:{side:Side;power?:bool
     }catch(e){if(!signal?.aborted)setError(e instanceof Error?e.message:'Scan unavailable.');}
     finally{if(!signal?.aborted)setLoading(false);}
   },[side,power,budget]);
-  useEffect(()=>{const c=new AbortController();const t=setTimeout(()=>void load(c.signal),350);return()=>{clearTimeout(t);c.abort();};},[load]);
-  const setups=(report?.rows??[]).filter(r=>r.setup&&r.contract),waiting=(report?.rows??[]).filter(r=>!r.setup);
+  useEffect(()=>{const t=setTimeout(()=>void load(),350);return()=>{clearTimeout(t);request.current?.abort();};},[load]);
+  useEffect(()=>{if(!auto)return;const t=setInterval(()=>void load(),60_000);return()=>clearInterval(t);},[load,auto]);
+  useEffect(()=>{setNow(Date.now());const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t);},[]);
+  const expired=!!report&&now-Date.parse(report.asOf)>90_000;
+  const setups=expired?[]:(report?.rows??[]).filter(r=>r.setup&&r.contract&&!!r.quoteTime&&now-Date.parse(r.quoteTime)<=90_000),waiting=(report?.rows??[]).filter(r=>!r.setup);
   return <section className="max-w-6xl space-y-4">
     <header><p className="label">{power?'Power Hour · 14:38–15:20 ET':'Options signal desk · regular market session'}</p><h1 className="text-3xl font-bold mt-1">{side==='call'?'Calls':'Puts'}</h1><p className="text-sm text-gray-400 mt-1">Strategy first. Contract second. Conditional entries and defined exits.</p></header>
-    <div className="card flex flex-wrap items-end justify-between gap-3"><div><p className="label">One-contract premium budget ($)</p><input aria-label="One-contract premium budget" type="number" className="input w-32 mt-1" min="1" max="100000" value={budget} onChange={e=>setBudget(e.target.value)}/></div><div><p className="label">Scan status</p><p className="font-semibold">{loading?'Scanning…':error?'Unavailable':report?.status??'Waiting'}</p><p className="text-xs text-gray-400">{report?et(report.asOf)+' ET · '+setups.length+' watch candidates':'No active callout'}</p></div><button className="btn btn-primary" disabled={loading} onClick={()=>void load()}>Refresh scan</button></div>
+    <div className="card flex flex-wrap items-end justify-between gap-3"><div><p className="label">One-contract premium budget ($)</p><input aria-label="One-contract premium budget" type="number" className="input w-32 mt-1" min="1" max="100000" value={budget} onChange={e=>setBudget(e.target.value)}/></div><div><p className="label">Scan status</p><p className="font-semibold">{loading?'Scanning…':error?'Unavailable':expired?'STALE':report?.status??'Waiting'}</p><p className="text-xs text-gray-400">{report?et(report.asOf)+' ET · '+setups.length+' watch candidates':'No active callout'}</p></div><label className="flex items-center gap-2 text-xs text-gray-400"><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> Auto refresh 60s</label><button className="btn btn-primary" disabled={loading} onClick={()=>void load()}>Refresh scan</button></div>
     <p className="text-xs text-amber-300">Manual research only. No verified contract quote timestamps or broker order execution. Regular equity/ETF options only; no overnight option signals.</p>
     {error&&<p role="alert" className="card text-rose-300">{error}</p>}
-    {report&&!setups.length&&<div className="card"><h2 className="text-xl font-bold">NO VALID TRADE</h2><p className="text-sm text-gray-400 mt-1">{report.message||'No candidate passed the direction, freshness, budget and liquidity rules.'}</p></div>}
+    {report&&!setups.length&&<div className="card"><h2 className="text-xl font-bold">NO VALID TRADE</h2><p className="text-sm text-gray-400 mt-1">{expired?'Report expired; refresh before considering any setup.':report.message||'No candidate passed the direction, freshness, budget and liquidity rules.'}</p></div>}
     <div className="grid gap-4 lg:grid-cols-2">{setups.map(row=><TradeCard key={row.symbol} row={row}/>)}</div>
     <details className="card text-sm"><summary className="cursor-pointer font-semibold">Strategy playbook</summary><div className="space-y-2 mt-3 text-gray-300"><p><b>Opening range breakout:</b> wait for a close {side==='call'?'above the 15-minute high':'below the 15-minute low'} and a retest.</p><p><b>VWAP {side==='call'?'reclaim':'rejection'}:</b> require a closed candle on the matching side of the session VWAP proxy; wait for a retest.</p><p><b>Liquidity sweep:</b> observe a sweep of a recent {side==='call'?'low':'high'} and a directional reclaim; invalidate beyond the sweep.</p><p className="text-xs text-gray-400">Rules are unvalidated research, not win-rate estimates. The scan only evaluates the most recent completed bar.</p></div></details>
     {waiting.length>0&&<details className="card text-sm"><summary className="cursor-pointer font-semibold">Scan diagnostics · {waiting.length} waiting</summary><div className="mt-2 divide-y divide-tv-border">{waiting.map(r=><div className="py-2 flex gap-3" key={r.symbol}><b>{r.symbol}</b><span className="text-gray-400">{r.reason}</span></div>)}</div></details>}

@@ -4,7 +4,7 @@ export type Side='call'|'put';
 export type Setup={strategy:string;side:Side;entry:number;stop:number;target:number;reasons:string[];observedAt:string};
 const round=(n:number)=>Math.round(n*100)/100;
 export function setupFromBars(bars:Bar[],side:Side):Setup|null{
-  if(bars.length<16)return null;
+  if(bars.length<16||bars.some((b,i)=>!Object.values(b).every(Number.isFinite)||b.low<=0||b.high<b.low||b.volume<0||b.open<b.low||b.open>b.high||b.close<b.low||b.close>b.high||(i>0&&b.time-bars[i-1].time!==60)))return null;
   const last=bars[bars.length-1],prev=bars[bars.length-2],prior=bars.slice(0,-1),opening=bars.slice(0,15);
   const up=side==='call',sign=up?1:-1;
   const volume=bars.reduce((s,b)=>s+b.volume,0),priorVolume=prior.reduce((s,b)=>s+b.volume,0);
