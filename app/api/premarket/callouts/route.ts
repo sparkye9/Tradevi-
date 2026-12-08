@@ -27,6 +27,10 @@ const WATCH = [
   { symbol: 'AAPL', name: 'Apple' },
   { symbol: 'AMD', name: 'AMD' },
   { symbol: 'TSLA', name: 'Tesla' },
+  { symbol: 'IBIT', name: 'iShares Bitcoin Trust ETF' },
+  { symbol: 'MARA', name: 'MARA Holdings' },
+  { symbol: 'RIOT', name: 'Riot Platforms' },
+  { symbol: 'CLSK', name: 'CleanSpark' },
 ];
 const ET_FORMAT = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -45,7 +49,7 @@ function generate(symbol: string, bars: YFCandle[], now: Date): Callout[] {
   const session = researchSession(now);
   const today = session.tradingDate;
   const overnight = session.kind === 'OVERNIGHT';
-  const sessionBars = [...new Map(bars.filter(b => inResearchSession(b.time,session) && b.time + 60 <= now.getTime()/1000 && b.low>0 && b.high>=Math.max(b.open,b.close) && b.low<=Math.min(b.open,b.close) && b.volume>=0).map(b=>[b.time,b])).values()].sort((a,b)=>a.time-b.time);
+  const sessionBars = Array.from(new Map(bars.filter(b => inResearchSession(b.time,session) && b.time + 60 <= now.getTime()/1000 && b.low>0 && b.high>=Math.max(b.open,b.close) && b.low<=Math.min(b.open,b.close) && b.volume>=0).map(b=>[b.time,b])).values()).sort((a,b)=>a.time-b.time);
   // No after-the-fact candidates from yesterday. A minimum of 12 observed bars is required.
   if (sessionBars.length < 12) return [];
   const last = sessionBars[sessionBars.length - 1];
