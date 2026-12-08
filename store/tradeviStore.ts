@@ -1,36 +1,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { CURATED_TICKERS } from '@/lib/securities/registry';
 
-export const MARKET_TICKERS = [
-  // Mega cap tech
-  'AAPL','MSFT','NVDA','GOOGL','META','AMZN','TSLA','AMD','INTC','QCOM',
-  // Finance
-  'JPM','BAC','GS','MS','WFC','V','MA','AXP','C','SCHW',
-  // Healthcare
-  'JNJ','UNH','PFE','ABBV','MRK','LLY','MRNA','BNTX','BIIB','GILD',
-  // Consumer
-  'WMT','COST','HD','NKE','MCD','SBUX','TGT','LOW','AMZN','ETSY',
-  // Energy
-  'XOM','CVX','COP','SLB','EOG','MPC','VLO','HAL','OXY','DVN',
-  // ETFs (kept for context, excluded from plays)
-  'SPY','QQQ','IWM','DIA','XLK','XLF','XLV','XLE','XLY','GLD',
-  // High momentum / growth
-  'SHOP','PLTR','SNOW','CRWD','NET','DDOG','PANW','ZS','COIN','HOOD',
-  // Entertainment / media
-  'NFLX','DIS','SPOT','RBLX','EA','TTWO','PARA',
-  // EV / clean energy
-  'RIVN','LCID','NIO','XPEV','LI','CHPT','BLNK','PLUG','FCEL',
-  // Crypto / fintech
-  'MARA','RIOT','CLSK','MSTR','HUT','SOFI','AFRM','UPST','SQ','PYPL',
-  // Biotech / speculative
-  'SAVA','NVAX','SRPT','ACAD','EXAS','RCUS','ARWR','FATE',
-  // Small/mid cap momentum
-  'DKNG','PENN','IONQ','SOUN','AI','BBAI','RCAT','SMCI','CLOV','FUTU',
-  // Other high-liquidity
-  'UBER','LYFT','SNAP','PINS','TWTR','BABA','JD','PDD','BILI',
-  // Industrial / macro
-  'BA','CAT','DE','GE','MMM','RTX','LMT','NOC','F','GM',
-];
+/**
+ * The curated scan list, from the reviewed security registry: duplicates and
+ * delisted / acquired / renamed tickers (EA, TWTR, PARA, SQ→XYZ, EXAS) are
+ * removed there. See lib/securities/registry.ts.
+ */
+export const MARKET_TICKERS: string[] = CURATED_TICKERS;
 
 export interface ManualCheck {
   choch: boolean;

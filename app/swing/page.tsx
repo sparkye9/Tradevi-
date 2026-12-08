@@ -90,6 +90,7 @@ export default function SwingPage() {
         loading={loading}
         source={data?.source}
         lastUpdated={data?.lastUpdated}
+        removed={data?.removed}
       />
 
       {data?.sourceError && <DataUnavailable reason={data.sourceError} />}

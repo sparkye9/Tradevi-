@@ -114,3 +114,27 @@ export function tradingViewUrl(tvSymbol: string): string {
 export function exchangeLabel(exchange: CanonicalExchange | null | undefined): string {
   return exchange ? EXCHANGES[exchange].label : 'Exchange unverified';
 }
+
+/**
+ * Continuous-futures roots → TradingView venue. A bare "GC1!" can resolve to
+ * a different listing (e.g. a non-US gold contract), so futures links carry
+ * the venue too. Roots not listed here are left unqualified by design: the
+ * caller shows "exchange unverified" instead of guessing.
+ */
+const FUTURES_VENUE: Record<string, CanonicalExchange> = {
+  ES: 'CME_MINI', NQ: 'CME_MINI', RTY: 'CME_MINI', MES: 'CME_MINI', MNQ: 'CME_MINI', M2K: 'CME_MINI',
+  YM: 'CBOT_MINI', MYM: 'CBOT_MINI',
+  ZN: 'CBOT', ZB: 'CBOT', ZF: 'CBOT',
+  '6E': 'CME', M6E: 'CME', '6J': 'CME',
+  GC: 'COMEX', MGC: 'COMEX', SI: 'COMEX', SIL: 'COMEX', HG: 'COMEX',
+  CL: 'NYMEX', MCL: 'NYMEX', NG: 'NYMEX', QG: 'NYMEX',
+};
+
+/** "MNQ1!" → "CME_MINI:MNQ1!"; null when the root's venue is not known. */
+export function futuresTradingViewSymbol(continuous: string): string | null {
+  if (continuous.includes(':')) return continuous;
+  const m = /^([A-Z0-9]+?)\d!$/.exec(continuous.toUpperCase());
+  if (!m) return null;
+  const ex = FUTURES_VENUE[m[1]];
+  return ex ? `${EXCHANGES[ex].tvPrefix}:${continuous.toUpperCase()}` : null;
+}

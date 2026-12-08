@@ -3,6 +3,7 @@ import { Fragment, useState } from 'react';
 import Link from 'next/link';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import TradingViewButton from '@/components/ui/TradingViewButton';
+import QuoteGatePill from '@/components/stocks/QuoteGatePill';
 import VerdictBadge from '@/components/stocks/VerdictBadge';
 import SmaLabel from '@/components/stocks/SmaLabel';
 import { plainReasons, type StockQuality } from '@/lib/stockQuality';
@@ -83,7 +84,12 @@ export default function StockTable({ rows, rvolThreshold }: { rows: Row[]; rvolT
                       <VerdictBadge quality={quality} />
                     </td>
                     <td className="py-2.5 px-3 font-mono text-gray-300">{quality.score}</td>
-                    <td className="py-2.5 px-3 font-mono text-gray-200">{q.price !== null ? `$${q.price.toFixed(2)}` : '--'}</td>
+                    <td className="py-2.5 px-3 font-mono text-gray-200">
+                      <div className="flex flex-col items-start gap-1">
+                        <span>{q.price !== null ? `$${q.price.toFixed(2)}` : '--'}</span>
+                        <QuoteGatePill q={q} />
+                      </div>
+                    </td>
                     <td
                       className={`py-2.5 px-3 font-mono font-semibold ${
                         (q.changePercent ?? 0) >= 0 ? 'text-emerald-400' : 'text-red-400'
@@ -134,7 +140,7 @@ export default function StockTable({ rows, rvolThreshold }: { rows: Row[]; rvolT
                             >
                               Options chain →
                             </Link>
-                            <TradingViewButton symbol={q.symbol} label="Verify on chart" />
+                            <TradingViewButton symbol={q.symbol} exchange={q.gate?.exchange} label="Verify on chart" />
                           </div>
                         </div>
                       </td>

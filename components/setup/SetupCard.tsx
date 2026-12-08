@@ -170,7 +170,7 @@ export default function SetupCard({ quote, direction, waitForRetest, onWaitForRe
       {/* Footer */}
       <div className="flex items-center justify-between pt-1">
         <SourceTag source="Finviz Elite" lastUpdated={quote.lastUpdated} />
-        <TradingViewButton symbol={quote.symbol} />
+        <TradingViewButton symbol={quote.symbol} exchange={quote.gate?.exchange} />
       </div>
     </div>
   );

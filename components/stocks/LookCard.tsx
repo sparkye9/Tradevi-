@@ -5,6 +5,7 @@ import { Check, X } from 'lucide-react';
 import TradingViewButton from '@/components/ui/TradingViewButton';
 import VerdictBadge from '@/components/stocks/VerdictBadge';
 import SmaLabel from '@/components/stocks/SmaLabel';
+import QuoteGatePill from '@/components/stocks/QuoteGatePill';
 import { plainReasons, stockQuality } from '@/lib/stockQuality';
 import type { FinvizQuote } from '@/lib/finviz';
 
@@ -25,7 +26,7 @@ export default function LookCard({
         <span className="text-white font-bold font-mono text-xl">{q.symbol}</span>
         <VerdictBadge quality={quality} />
       </div>
-      <div className="flex items-center gap-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="text-white font-mono font-semibold">
           {q.price !== null ? `$${q.price.toFixed(2)}` : '--'}
         </span>
@@ -35,9 +36,15 @@ export default function LookCard({
             : '--'}
         </span>
         {q.rvol !== null && <span className="text-xs text-gray-500 font-mono">RVOL {q.rvol.toFixed(2)}</span>}
+        <QuoteGatePill q={q} />
         {q.newHighDay && (
-          <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-            NEW HIGH
+          <span title="Last trade is at today's session high (fresh intraday quote)." className="rounded-full px-2 py-0.5 text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+            AT DAY HIGH
+          </span>
+        )}
+        {q.near52wHigh && (
+          <span title="Within 0.5% of the 52-week high (daily data, not an intraday signal)." className="rounded-full px-2 py-0.5 text-[10px] font-semibold bg-[#1a1a1a] text-gray-300 border border-[#2a2a2a]">
+            NEAR 52W HIGH
           </span>
         )}
       </div>
@@ -59,7 +66,7 @@ export default function LookCard({
         <Link href={`/options?symbol=${encodeURIComponent(q.symbol)}`} className="text-xs font-semibold text-tv-purple hover:text-white">
           Options chain →
         </Link>
-        <TradingViewButton symbol={q.symbol} label="Verify on chart" />
+        <TradingViewButton symbol={q.symbol} exchange={q.gate?.exchange} label="Verify on chart" />
       </div>
     </div>
   );

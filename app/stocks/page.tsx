@@ -62,6 +62,7 @@ export default function StocksPage() {
         loading={loading}
         source={data?.source}
         lastUpdated={data?.lastUpdated}
+        removed={data?.removed}
       />
 
       {data?.sourceError && <DataUnavailable reason={data.sourceError} />}
@@ -107,7 +108,7 @@ export default function StocksPage() {
                     RVOL {q.rvol !== null ? q.rvol.toFixed(2) : '--'}
                   </span>
                 </div>
-                <TradingViewButton symbol={q.symbol} label="Chart" />
+                <TradingViewButton symbol={q.symbol} exchange={q.gate?.exchange} label="Chart" />
               </div>
             ))}
           </div>
