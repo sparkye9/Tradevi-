@@ -75,7 +75,7 @@ export default function PremarketSniperPage(){
     <header className="space-y-2">
       <p className="text-xs uppercase tracking-widest text-tv-amber">TradeV · Market preparation</p>
       <h1 className="text-2xl font-bold">Pre-Market Sniper</h1>
-      <p className="text-gray-400">Scan overnight equities from 9 PM–4 AM and premarket from 4–9:25 AM ET, including your 9 PM–6 AM research window. Freshness-gated market data; manual orders only.</p>
+      <p className="text-gray-400">Scans around the clock on trading days: overnight 9 PM–4 AM, pre-market 4–9:30 AM, regular hours 9:30–4 PM and after-hours 4–8 PM ET. Closed on weekends, exchange holidays and the 8–9 PM pause. Freshness-gated market data; manual orders only.</p>
       <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm text-amber-200">
         MANUAL TRADE CALLOUTS — Tradier production requested; overnight quote and bar coverage must be confirmed. PREPARE requires a recent quote and aligned setup; confirm entry and spread manually.
       </div>
@@ -108,7 +108,7 @@ export default function PremarketSniperPage(){
     </div>
 
     {error&&<div role="alert" className="rounded-xl border border-rose-500/40 p-4 text-rose-300">{error}</div>}
-    {report?.session==='CLOSED'&&<div className="rounded-xl border border-tv-border p-4 text-gray-400">Research windows are 9 PM–4 AM overnight and 4–9:25 AM premarket on eligible trading dates. No previous-session callouts are shown as active.</div>}
+    {report?.session==='CLOSED'&&<div className="rounded-xl border border-tv-border p-4 text-gray-400">Market closed (weekend, exchange holiday or the 8–9 PM pause). Callouts resume with the next session. No previous-session callouts are shown as active.</div>}
     {report&&!visible.length&&report.session!=='CLOSED'&&<div className="rounded-xl border border-tv-border p-5 space-y-2"><h2 className="font-semibold">No qualifying observations right now</h2><p className="text-sm text-gray-400">No qualifying fresh setup or the data provider lacks timely session quotes/bars. See each ticker's feed and setup status below. This is an intentional no-trade state — no synthetic prices or invented opportunities.</p></div>}
     <div className="grid gap-4 lg:grid-cols-2">{visible.map(c=><CalloutCard key={c.id} c={c} budget={budget} riskPct={riskPct}/>)}</div>
     <MarketWatch />
@@ -119,7 +119,7 @@ export default function PremarketSniperPage(){
     <div className="rounded-xl border border-tv-border p-4 space-y-2 text-sm">
       <h2 className="font-semibold">Signal lifecycle</h2>
       <p className="text-gray-400">Detect → WATCH → verify current quote and liquidity → independent confirmation → plan entry and stop → monitor → reassess before open. No entry, fill, partial profit, stop or exit is asserted without broker-confirmed execution data.</p>
-      <p className="text-gray-400">Quick scalps have a 9:25 ET review deadline. Opening holds are a separate thesis and require a fresh opening-bell assessment, not an automatic extension of a losing scalp. Neither has automatic exit enforcement.</p>
+      <p className="text-gray-400">Quick scalps have a review deadline 5 minutes before their session ends (3:55 AM overnight, 9:25 AM pre-market, 3:55 PM regular, 7:55 PM after-hours). Opening holds are a separate thesis and require a fresh opening-bell assessment, not an automatic extension of a losing scalp. Neither has automatic exit enforcement.</p>
       <p className="text-gray-400">The score describes rule alignment only, not historical win probability. Quote freshness is checked; provider entitlement, spread and execution must still be verified.</p>
       <Link href="/premarket" className="inline-block text-tv-amber underline">Open institutional activity research report</Link>
     </div>

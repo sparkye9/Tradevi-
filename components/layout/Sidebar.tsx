@@ -4,7 +4,7 @@ import { usePathname } from 'next/navigation';
 import { Crosshair, TrendingUp, TrendingDown, Timer, ShieldAlert, Terminal } from 'lucide-react';
 
 const items = [
-  { href:'/premarket-sniper', label:'Pre-Market Sniper', short:'Sniper', icon:Crosshair, paths:['/premarket'] },
+  { href:'/premarket-sniper', label:'Pre-Market Sniper', short:'Sniper', icon:Crosshair, paths:['/premarket','/premarket-callouts'] },
   { href:'/calls', label:'Calls', short:'Calls', icon:TrendingUp, paths:[] },
   { href:'/puts', label:'Puts', short:'Puts', icon:TrendingDown, paths:[] },
   { href:'/power-hour', label:'Power Hour', short:'Power', icon:Timer, paths:[] },
