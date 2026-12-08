@@ -1,50 +1,185 @@
-import { tapeActivity } from '@/lib/activity';
+import { tapeActivity, type ActivitySummary, type TapeActivity } from '@/lib/activity';
 import { NextResponse } from 'next/server';
-import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet } from '@/lib/tradier';
-import { marketClock } from '@/lib/powerHour';
-import { etStamp } from '@/lib/structure';
+import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet, type TradierContract } from '@/lib/tradier';
 import { rateLimit } from '@/lib/rateLimit';
-import { setupFromBars, type Bar, type Side } from '@/lib/focusedSetups';
-export const runtime='nodejs';
-export const dynamic='force-dynamic';
-export const maxDuration=30;
-const symbols=['SPY','QQQ','NVDA','TSLA','AMD','AAPL','IBIT','MARA','RIOT','CLSK'];
-type Row={timestamp:number;open:number;high:number;low:number;close:number;volume:number};
-export async function GET(request:Request){
-  const limited=rateLimit(request,'focused-options',{capacity:8,perMinute:4});if(limited)return limited;
-  const params=new URL(request.url).searchParams, side:Side=params.get('side')==='put'?'put':'call';
-  const power=params.get('window')==='power', now=new Date(), stamp=etStamp(now.getTime()/1000), token=getToken();
-  const budget=Number(params.get('budget')??'50');
-  if(!Number.isFinite(budget)||budget<1||budget>100000)return NextResponse.json({error:'Invalid budget.'},{status:400});
-  const reply=(status:string,rows:unknown[]=[],message='')=>NextResponse.json({status,rows,message,asOf:now.toISOString(),source:'Tradier production research; option quote timestamps unavailable'});
-  if(!marketClock(now).cashOpen||stamp.mins<586||stamp.mins>=950||(power&&(stamp.mins<878||stamp.mins>=920)))return reply('CLOSED',[],'Outside scan window. Regular scan 9:46–15:50 ET; Power Hour 14:38–15:20 ET, subject to market holidays and early closes.');
-  if(!token||process.env.TRADIER_ENV==='sandbox')return reply('UNAVAILABLE',[],'Production Tradier connection required. No simulated callouts.');
-  const quotes=await fetchTradierQuotes(symbols);
-  if(quotes.sourceError)return reply('UNAVAILABLE',[],quotes.sourceError);
-  const rows=await Promise.all(symbols.map(async symbol=>{
-    const wait=(reason:string)=>({symbol,status:'WAIT',reason});
-    const q=quotes.quotes.find(x=>x.symbol===symbol),age=q?.quoteTime?(now.getTime()-Date.parse(q.quoteTime))/1000:Infinity;
-    if(!q||q.price===null||!Number.isFinite(q.price)||q.price<=0||!Number.isFinite(age)||age<0||age>90)return wait('No recent underlying trade.');
-    try{
-      const end=String(Math.floor(stamp.mins/60)).padStart(2,'0')+':'+String(stamp.mins%60).padStart(2,'0');
-      const result=await tradierGet<{series:{data:Row[]|Row}|null}>('/markets/timesales?symbol='+symbol+'&interval=1min&start='+encodeURIComponent(stamp.ymd+' 09:30')+'&end='+encodeURIComponent(stamp.ymd+' '+end)+'&session_filter=open',token);
-      const raw=result.series?.data, list=Array.isArray(raw)?raw:raw?[raw]:[];
-      const bars:Bar[]=list.map(b=>({time:b.timestamp>1e12?b.timestamp/1000:b.timestamp,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})).filter(b=>Object.values(b).every(Number.isFinite)&&b.low>0&&b.high>=b.low&&b.volume>=0&&etStamp(b.time).ymd===stamp.ymd&&etStamp(b.time).mins>=570&&b.time+60<=now.getTime()/1000).sort((a,b)=>a.time-b.time);
-      if(!bars.length||now.getTime()/1000-(bars[bars.length-1].time+60)>180)return wait('No recent completed candles.');
-      if(etStamp(bars[0].time).mins!==570)return wait('Opening candle missing.');
-      const setup=setupFromBars(bars,side);
-      if(!setup)return wait('No matching closed-bar strategy.');
-      const sign=side==='call'?1:-1,risk=Math.abs(setup.entry-setup.stop);
-      if(sign*(q.price-setup.stop)<=0||sign*(q.price-setup.entry)>risk*1.5)return wait('Underlying has invalidated setup or moved too far.');
-      const chain=await fetchTradierOptions(symbol,{minDelta:0.30,maxDelta:0.70,pennyMode:true});
-      if(chain.sourceError)return wait(chain.sourceError);
-      const contracts=chain.contracts.filter(c=>c.type===side&&c.bid!=null&&c.ask!=null&&Number.isFinite(c.bid)&&Number.isFinite(c.ask)&&c.bid>0&&c.ask>=c.bid&&c.ask>=0.10&&c.ask*100<=budget&&c.ask-c.bid<=Math.min(0.10,c.ask*0.20)&&c.delta!=null&&Math.abs(c.delta)>=0.30&&Math.abs(c.delta)<=0.70&&(c.volume??0)>=50&&(c.openInterest??0)>=100&&c.expiration>stamp.ymd);
-      contracts.sort((a,b)=>Math.abs(Math.abs(a.delta!)-0.5)-Math.abs(Math.abs(b.delta!)-0.5)||(a.ask!-a.bid!)-(b.ask!-b.bid!));
-      const contract=contracts[0];
-      if(Date.now()-Date.parse(q.quoteTime!)>90_000)return wait('Underlying quote expired during scan.');
-      if(!contract)return wait('No affordable liquid non-0DTE contract with acceptable delta/spread in returned chain.');
-      return {symbol,status:'WATCH',setup,contract,activity:chain.activity??null,tape:tapeActivity(bars),price:q.price,quoteTime:q.quoteTime,exitBy:power?'15:20 ET':'15:50 ET'};
-    }catch{return wait('Provider data unavailable; no synthetic setup.');}
-  }));
-  return reply('SCANNED',rows);
+import { equitySession, regularCloseMinutes } from '@/lib/marketData/session';
+import { planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
+
+const SYMBOLS = ['SPY', 'QQQ', 'IWM', 'NVDA', 'TSLA', 'AMD', 'AAPL', 'META', 'MSFT', 'AMZN', 'PLTR', 'IBIT', 'MARA', 'RIOT', 'CLSK'];
+const POWER_START = 878; // 14:38 ET
+const POWER_EXIT = 920; // 15:20 ET
+const QUOTE_MAX_AGE_S = 90;
+const BAR_MAX_AGE_S = 180;
+const CACHE_TTL_MS = 20_000;
+
+type Row = { timestamp: number; open: number; high: number; low: number; close: number; volume: number };
+
+export interface ScanRow {
+  symbol: string;
+  price: number | null;
+  quoteTime: string | null;
+  /** LIVE only: recent quote and recent completed bars. */
+  fresh: boolean;
+  reason: string;
+  tape: TapeActivity | null;
+  activity: ActivitySummary | null;
+  trades: PlannedTrade[];
+  powerTrades: PlannedTrade[];
+  /** Liquid contracts for sides with an active trade, best first. Budget is applied by the page. */
+  contracts: { call: TradierContract[]; put: TradierContract[] };
+}
+
+export interface ScanReport {
+  schema: 'tradevi.trade-plans.v2';
+  status: 'LIVE' | 'RECAP' | 'UNAVAILABLE';
+  sessionDate: string | null;
+  sessionLabel: string;
+  message: string;
+  asOf: string;
+  source: string;
+  rows: ScanRow[];
+}
+
+let cache: { ts: number; report: ScanReport } | null = null;
+let inflight: Promise<ScanReport> | null = null;
+
+function pickContracts(all: TradierContract[], side: 'call' | 'put', today: string): TradierContract[] {
+  return all
+    .filter(
+      (c) =>
+        c.type === side &&
+        c.bid != null &&
+        c.ask != null &&
+        c.bid > 0 &&
+        c.ask >= c.bid &&
+        c.ask >= 0.05 &&
+        c.ask - c.bid <= Math.max(0.05, c.ask * 0.15) &&
+        c.delta != null &&
+        Math.abs(c.delta) >= 0.3 &&
+        Math.abs(c.delta) <= 0.7 &&
+        (c.volume ?? 0) >= 50 &&
+        (c.openInterest ?? 0) >= 100 &&
+        c.expiration > today,
+    )
+    .sort((a, b) => Math.abs(Math.abs(a.delta!) - 0.5) - Math.abs(Math.abs(b.delta!) - 0.5) || a.ask! - a.bid! - (b.ask! - b.bid!))
+    .slice(0, 6);
+}
+
+async function scan(now: Date): Promise<ScanReport> {
+  const token = getToken();
+  const s = equitySession(now);
+  const live = s.session === 'REGULAR';
+  const date = live ? s.todayEt : s.lastCompletedSession;
+  const closeMin = regularCloseMinutes(date);
+  const exitMinute = closeMin - 10; // 15:50, or 12:50 on early-close days
+  const base = {
+    schema: 'tradevi.trade-plans.v2' as const,
+    sessionDate: date,
+    sessionLabel: s.label,
+    asOf: now.toISOString(),
+    source: 'Tradier 1-minute bars (regular session) and quotes',
+  };
+  if (!token || process.env.TRADIER_ENV === 'sandbox') {
+    return { ...base, status: 'UNAVAILABLE', message: 'A production Tradier token (TRADIER_TOKEN, TRADIER_ENV=production) is required. No simulated trades are shown.', rows: [] };
+  }
+
+  const quotes = await fetchTradierQuotes(SYMBOLS);
+  const endMin = live ? s.minutesEt : closeMin;
+  const end = `${date} ${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
+  const nowSec = now.getTime() / 1000;
+
+  const rows = await Promise.all(
+    SYMBOLS.map(async (symbol): Promise<ScanRow> => {
+      const q = quotes.quotes.find((x) => x.symbol === symbol);
+      const quoteAge = q?.quoteTime ? nowSec - Date.parse(q.quoteTime) / 1000 : Infinity;
+      const row: ScanRow = {
+        symbol,
+        price: q?.price ?? null,
+        quoteTime: q?.quoteTime ?? null,
+        fresh: false,
+        reason: '',
+        tape: null,
+        activity: null,
+        trades: [],
+        powerTrades: [],
+        contracts: { call: [], put: [] },
+      };
+      try {
+        const data = await tradierGet<{ series: { data: Row[] | Row } | null }>(
+          `/markets/timesales?symbol=${symbol}&interval=1min&start=${encodeURIComponent(date + ' 09:30')}&end=${encodeURIComponent(end)}&session_filter=open`,
+          token,
+        );
+        const raw = data.series?.data;
+        const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+        const bars: PlanBar[] = list
+          .map((b) => ({ time: b.timestamp > 1e12 ? b.timestamp / 1000 : b.timestamp, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }))
+          // Completed bars only — the forming minute would repaint.
+          .filter((b) => Object.values(b).every(Number.isFinite) && b.time + 60 <= nowSec)
+          .sort((a, b) => a.time - b.time);
+        if (!bars.length) {
+          row.reason = 'No session bars returned by Tradier.';
+          return row;
+        }
+        const lastBarAge = nowSec - (bars[bars.length - 1].time + 60);
+        row.fresh = live && quoteAge >= 0 && quoteAge <= QUOTE_MAX_AGE_S && lastBarAge <= BAR_MAX_AGE_S;
+        row.tape = tapeActivity(bars);
+        const both = (opts: Parameters<typeof planTrades>[2]) => sortTrades([...planTrades(bars, 'call', opts), ...planTrades(bars, 'put', opts)]);
+        row.trades = both({ exitMinute });
+        row.powerTrades = closeMin === 960 ? both({ exitMinute: POWER_EXIT, earliestSetupMinute: POWER_START }) : [];
+        if (!live) {
+          // A recap is history: nothing in it is actionable now.
+          for (const t of [...row.trades, ...row.powerTrades]) t.active = false;
+        }
+        row.reason = live
+          ? row.fresh
+            ? row.trades.some((t) => t.active)
+              ? 'Active plan — follow the entry and exit levels'
+              : 'Scanning — no open setup right now'
+            : `Data not fresh (quote ${Number.isFinite(quoteAge) ? Math.round(quoteAge) + 's' : 'missing'}, last bar ${Math.round(lastBarAge)}s old) — do not act on active plans`
+          : 'Session recap';
+
+        const activeSides = live && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => t.active).map((t) => t.side)) : new Set<string>();
+        if (activeSides.size) {
+          const chain = await fetchTradierOptions(symbol, { minDelta: 0.3, maxDelta: 0.7, pennyMode: true });
+          if (!chain.sourceError) {
+            row.activity = chain.activity ?? null;
+            if (activeSides.has('call')) row.contracts.call = pickContracts(chain.contracts, 'call', date);
+            if (activeSides.has('put')) row.contracts.put = pickContracts(chain.contracts, 'put', date);
+          }
+        }
+      } catch (e) {
+        row.reason = e instanceof Error ? e.message : 'Provider data unavailable';
+      }
+      return row;
+    }),
+  );
+
+  return {
+    ...base,
+    status: live ? 'LIVE' : 'RECAP',
+    message: live
+      ? quotes.sourceError ?? ''
+      : `${s.label}. Showing the ${date} session as a recap — these trades are history, not live entries.`,
+    rows,
+  };
+}
+
+export async function GET(request: Request) {
+  const limited = rateLimit(request, 'trade-plans', { capacity: 30, perMinute: 20 });
+  if (limited) return limited;
+  const fresh = new URL(request.url).searchParams.get('refresh') === '1';
+  if (!fresh && cache && Date.now() - cache.ts < CACHE_TTL_MS) {
+    return NextResponse.json(cache.report, { headers: { 'Cache-Control': 'no-store', 'X-Scan-Cache': 'hit' } });
+  }
+  // One scan at a time: concurrent viewers share it instead of multiplying provider calls.
+  inflight ??= scan(new Date()).finally(() => {
+    inflight = null;
+  });
+  const report = await inflight;
+  if (report.status !== 'UNAVAILABLE') cache = { ts: Date.now(), report };
+  return NextResponse.json(report, { headers: { 'Cache-Control': 'no-store' } });
 }

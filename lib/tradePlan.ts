@@ -1,0 +1,391 @@
+/**
+ * Causal trade-plan engine for the Calls / Puts / Power Hour desks.
+ *
+ * Walks every completed 1-minute regular-session bar in order. At each bar it
+ * only sees bars up to that point (no look-ahead), so a setup is reported at
+ * the minute it could actually have been seen. Each setup then gets a full
+ * lifecycle from the bars that followed:
+ *
+ *   SETUP (waiting for entry) → ENTERED → T1 HIT (stop to breakeven)
+ *     → TARGET HIT | STOPPED | BREAKEVEN | TIME EXIT
+ *   or, before entry: EXPIRED (no trigger in time) | INVALIDATED | MISSED
+ *
+ * Strategies
+ *  - "before" institutions: quiet accumulation / distribution — a tight range
+ *    holding the VWAP side while volume builds. Entry is a stop order just
+ *    beyond the box, so the trade is on before the expansion.
+ *  - "with" institutions: a volume-surge breakout (≥ 2.5× the session's median
+ *    1-minute volume) through the recent range, entered on the retest.
+ *  - structure: opening-range breakout, VWAP reclaim / rejection, liquidity
+ *    sweep and reclaim (same rules as lib/focusedSetups.ts), entered on retest.
+ *
+ * Volume is compared with earlier bars of the same session — there is no
+ * participant identity, block-print or dark-pool data. The engine labels what
+ * the bars did; it does not predict, and it never places orders.
+ */
+
+export type PlanBar = { time: number; open: number; high: number; low: number; close: number; volume: number };
+export type PlanSide = 'call' | 'put';
+export type PlanKind = 'before' | 'with' | 'structure';
+export type EntryType = 'retest' | 'breakout';
+
+export type TradeStatus =
+  | 'SETUP'
+  | 'ENTERED'
+  | 'T1 HIT'
+  | 'TARGET HIT'
+  | 'STOPPED'
+  | 'BREAKEVEN'
+  | 'TIME EXIT'
+  | 'EXPIRED'
+  | 'INVALIDATED'
+  | 'MISSED';
+
+export type EventType = 'SETUP' | 'ENTRY' | 'T1' | 'T2' | 'STOP' | 'BREAKEVEN' | 'TIME EXIT' | 'EXPIRED' | 'INVALIDATED' | 'MISSED';
+
+export interface TradeEvent {
+  type: EventType;
+  /** ISO time of the bar close the event was observed on. */
+  at: string;
+  price: number;
+  note: string;
+}
+
+export interface PlannedTrade {
+  id: string;
+  side: PlanSide;
+  strategy: string;
+  kind: PlanKind;
+  entryType: EntryType;
+  entry: number;
+  stop: number;
+  target1: number;
+  target2: number;
+  /** ET wall-clock "HH:MM" by which an open trade is closed. */
+  exitBy: string;
+  reasons: string[];
+  footprint: { volumeX: number | null; vwap: number; priceVsVwapPct: number };
+  createdAt: string;
+  status: TradeStatus;
+  /** True while the trade still needs action (waiting for entry or open). */
+  active: boolean;
+  events: TradeEvent[];
+  exitPrice: number | null;
+  /** Result in R multiples once closed (T1 half + runner averaged), else null. */
+  resultR: number | null;
+}
+
+export interface PlanOptions {
+  /** ET minute-of-day an open trade is closed at (950 = 15:50). */
+  exitMinute: number;
+  /** Ignore setups formed before this ET minute (e.g. 878 for Power Hour). */
+  earliestSetupMinute?: number;
+  /** Bars a pending setup waits for its trigger before expiring. */
+  maxBarsToEntry?: number;
+}
+
+const OPEN_MIN = 570; // 9:30 ET
+const ROUND = (n: number) => Math.round(n * 100) / 100;
+
+const ET_FMT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+export function etMinute(sec: number): number {
+  const p = Object.fromEntries(ET_FMT.formatToParts(new Date(sec * 1000)).map((x) => [x.type, x.value]));
+  return Number(p.hour) * 60 + Number(p.minute);
+}
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const closeIso = (b: PlanBar) => new Date((b.time + 60) * 1000).toISOString();
+
+function median(xs: number[]): number {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+function validBar(b: PlanBar): boolean {
+  return (
+    Object.values(b).every(Number.isFinite) &&
+    b.low > 0 &&
+    b.high >= b.low &&
+    b.open >= b.low &&
+    b.open <= b.high &&
+    b.close >= b.low &&
+    b.close <= b.high &&
+    b.volume >= 0
+  );
+}
+
+interface Candidate {
+  strategy: string;
+  kind: PlanKind;
+  entryType: EntryType;
+  entry: number;
+  stop: number;
+  reasons: string[];
+  volumeX: number | null;
+}
+
+/** Detect a setup on bar i using bars[0..i] only. */
+function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], medVol: number): Candidate | null {
+  const up = side === 'call';
+  const sign = up ? 1 : -1;
+  const last = bars[i];
+  const prev = bars[i - 1];
+  const vwap = vwaps[i];
+  const prevVwap = vwaps[i - 1];
+  const range = last.high - last.low;
+  const volumeX = medVol > 0 ? last.volume / medVol : null;
+  const vwapSide = sign * (last.close - vwap) > 0;
+  if (!vwapSide) return null;
+
+  // ── WITH institutions: volume-surge breakout through the last 15 bars ──
+  const lookback = bars.slice(Math.max(0, i - 15), i);
+  const level = up ? Math.max(...lookback.map((b) => b.high)) : Math.min(...lookback.map((b) => b.low));
+  const closeStrength = range > 0 ? (up ? (last.close - last.low) / range : (last.high - last.close) / range) : 0;
+  if (volumeX !== null && volumeX >= 2.5 && sign * (last.close - level) > 0 && closeStrength >= 0.7) {
+    return {
+      strategy: up ? 'Institutional volume breakout' : 'Institutional volume breakdown',
+      kind: 'with',
+      entryType: 'retest',
+      entry: level,
+      stop: up ? last.low : last.high,
+      volumeX,
+      reasons: [
+        `Volume ${volumeX.toFixed(1)}× the session's median 1-minute bar — size is moving`,
+        `Closed ${up ? 'above the 15-minute high' : 'below the 15-minute low'} near the bar's ${up ? 'high' : 'low'}`,
+        `Holding the ${up ? 'buy' : 'sell'} side of session VWAP`,
+        'Entry on the retest of the broken level — do not chase the surge bar',
+      ],
+    };
+  }
+
+  // ── BEFORE institutions: quiet accumulation / distribution box ──
+  if (i >= 30) {
+    const box = bars.slice(i - 9, i + 1);
+    const boxHigh = Math.max(...box.map((b) => b.high));
+    const boxLow = Math.min(...box.map((b) => b.low));
+    const sessionRange = Math.max(...bars.slice(0, i + 1).map((b) => b.high)) - Math.min(...bars.slice(0, i + 1).map((b) => b.low));
+    const holdsVwap = box.every((b, k) => sign * (b.close - vwaps[i - 9 + k]) > 0);
+    const boxVol = box.reduce((s, b) => s + b.volume, 0) / box.length;
+    const building = medVol > 0 && boxVol >= medVol * 1.3;
+    const tight = sessionRange > 0 && boxHigh - boxLow <= sessionRange * 0.3;
+    const pressed = up ? last.close >= boxLow + (boxHigh - boxLow) * 0.6 : last.close <= boxHigh - (boxHigh - boxLow) * 0.6;
+    if (holdsVwap && building && tight && pressed) {
+      const tick = 0.01;
+      return {
+        strategy: up ? 'Quiet accumulation (pre-breakout)' : 'Quiet distribution (pre-breakdown)',
+        kind: 'before',
+        entryType: 'breakout',
+        entry: up ? boxHigh + tick : boxLow - tick,
+        stop: up ? boxLow - tick : boxHigh + tick,
+        volumeX: medVol > 0 ? boxVol / medVol : null,
+        reasons: [
+          `10-minute range held ${up ? 'above' : 'below'} VWAP on every close`,
+          `Volume ${(boxVol / medVol).toFixed(1)}× median while price stays tight — absorption before the move`,
+          `Entry is a ${up ? 'buy' : 'sell'}-stop just beyond the box, ahead of the expansion`,
+        ],
+      };
+    }
+  }
+
+  // ── Structure strategies (retest entries) ──
+  const directional = up ? last.close > last.open : last.close < last.open;
+  if (!directional) return null;
+  const opening = bars.filter((b) => etMinute(b.time) < OPEN_MIN + 15);
+  if (opening.length >= 10 && i >= opening.length) {
+    const orLevel = up ? Math.max(...opening.map((b) => b.high)) : Math.min(...opening.map((b) => b.low));
+    if (sign * (last.close - orLevel) > 0 && sign * (prev.close - orLevel) <= 0) {
+      return {
+        strategy: 'Opening range breakout',
+        kind: 'structure',
+        entryType: 'retest',
+        entry: orLevel,
+        stop: up ? Math.min(last.low, prev.low) : Math.max(last.high, prev.high),
+        volumeX,
+        reasons: [`Closed ${up ? 'above' : 'below'} the 15-minute opening range`, 'Entry on the retest of the range edge'],
+      };
+    }
+  }
+  if (sign * (prev.close - prevVwap) <= 0) {
+    return {
+      strategy: up ? 'VWAP reclaim' : 'VWAP rejection',
+      kind: 'structure',
+      entryType: 'retest',
+      entry: vwap,
+      stop: up ? Math.min(last.low, prev.low) : Math.max(last.high, prev.high),
+      volumeX,
+      reasons: [`Closed back ${up ? 'above' : 'below'} session VWAP`, 'Entry on the VWAP retest'],
+    };
+  }
+  const recent = bars.slice(Math.max(0, i - 10), i);
+  const extreme = up ? Math.min(...recent.map((b) => b.low)) : Math.max(...recent.map((b) => b.high));
+  if (sign * ((up ? last.low : last.high) - extreme) < 0 && sign * (last.close - extreme) > 0) {
+    return {
+      strategy: 'Liquidity sweep and reclaim',
+      kind: 'structure',
+      entryType: 'retest',
+      entry: extreme,
+      stop: up ? last.low : last.high,
+      volumeX,
+      reasons: [`Swept the 10-minute ${up ? 'low' : 'high'} and closed back inside`, 'Entry on the retest; invalid beyond the sweep'],
+    };
+  }
+  return null;
+}
+
+/**
+ * Build every trade for one side from a session's completed 1-minute bars
+ * (regular hours, oldest first). One trade per side at a time.
+ */
+export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions): PlannedTrade[] {
+  const bars = input.filter(validBar).sort((a, b) => a.time - b.time);
+  if (bars.length < 16) return [];
+  const up = side === 'call';
+  const sign = up ? 1 : -1;
+  const maxWait = opts.maxBarsToEntry ?? 20;
+  const lastEntryMinute = opts.exitMinute - 10;
+
+  // Cumulative VWAP up to and including each bar.
+  const vwaps: number[] = [];
+  let pv = 0;
+  let vol = 0;
+  for (const b of bars) {
+    pv += ((b.high + b.low + b.close) / 3) * b.volume;
+    vol += b.volume;
+    vwaps.push(vol > 0 ? pv / vol : b.close);
+  }
+
+  const trades: PlannedTrade[] = [];
+  // After a plan closes, the same strategy waits COOLDOWN bars before it can fire again
+  // (otherwise one accumulation box would re-trigger every minute).
+  const COOLDOWN = 10;
+  const cooldownUntil = new Map<string, number>();
+  let iNow = 0;
+  let open: { t: PlannedTrade; createdIdx: number; entered: boolean; t1: boolean; stopNow: number } | null = null;
+
+  const close = (o: NonNullable<typeof open>, status: TradeStatus, type: EventType, b: PlanBar, price: number, note: string) => {
+    const t = o.t;
+    t.status = status;
+    t.active = false;
+    cooldownUntil.set(t.strategy, iNow + COOLDOWN);
+    t.events.push({ type, at: closeIso(b), price: ROUND(price), note });
+    if (o.entered) {
+      const risk = Math.abs(t.entry - t.stop);
+      const runnerR = risk > 0 ? (sign * (price - t.entry)) / risk : 0;
+      // Half off at T1 (1R) when hit, the rest at the exit price.
+      t.exitPrice = ROUND(price);
+      t.resultR = ROUND(o.t1 ? (1 + runnerR) / 2 : runnerR);
+    }
+  };
+
+  for (let i = 15; i < bars.length; i++) {
+    const b = bars[i];
+    const minute = etMinute(b.time);
+    iNow = i;
+
+    if (open) {
+      const o = open;
+      const t = o.t;
+      if (!o.entered) {
+        const stopHit = sign * ((up ? b.low : b.high) - t.stop) <= 0;
+        const triggered =
+          t.entryType === 'retest'
+            ? sign * ((up ? b.low : b.high) - t.entry) <= 0
+            : sign * ((up ? b.high : b.low) - t.entry) >= 0;
+        const ranAway = sign * ((up ? b.high : b.low) - t.target1) >= 0;
+        if (minute >= lastEntryMinute) {
+          close(o, 'EXPIRED', 'EXPIRED', b, b.close, 'Entry window ended before a trigger');
+          open = null;
+        } else if (triggered) {
+          o.entered = true;
+          t.status = 'ENTERED';
+          t.events.push({ type: 'ENTRY', at: closeIso(b), price: t.entry, note: t.entryType === 'retest' ? 'Retest filled at the entry level' : 'Stop entry triggered' });
+          if (stopHit && t.entryType === 'retest') {
+            // Same bar went through entry and stop: assume the worse outcome.
+            close(o, 'STOPPED', 'STOP', b, t.stop, 'Entry and stop hit in the same minute');
+            open = null;
+          }
+        } else if (stopHit) {
+          close(o, 'INVALIDATED', 'INVALIDATED', b, b.close, 'Invalidation hit before the entry triggered');
+          open = null;
+        } else if (ranAway) {
+          close(o, 'MISSED', 'MISSED', b, b.close, 'Reached target 1 without a retest — not chased');
+          open = null;
+        } else if (i - o.createdIdx >= maxWait) {
+          close(o, 'EXPIRED', 'EXPIRED', b, b.close, `No trigger within ${maxWait} minutes`);
+          open = null;
+        }
+      } else {
+        const stopHit = sign * ((up ? b.low : b.high) - o.stopNow) <= 0;
+        if (stopHit) {
+          close(o, o.t1 ? 'BREAKEVEN' : 'STOPPED', o.t1 ? 'BREAKEVEN' : 'STOP', b, o.stopNow, o.t1 ? 'Runner stopped at breakeven' : 'Stop hit');
+          open = null;
+        } else if (sign * ((up ? b.high : b.low) - t.target2) >= 0) {
+          if (!o.t1) {
+            o.t1 = true;
+            t.events.push({ type: 'T1', at: closeIso(b), price: t.target1, note: 'Target 1 — take half' });
+          }
+          close(o, 'TARGET HIT', 'T2', b, t.target2, 'Target 2 — exit the rest');
+          open = null;
+        } else {
+          if (!o.t1 && sign * ((up ? b.high : b.low) - t.target1) >= 0) {
+            o.t1 = true;
+            o.stopNow = t.entry;
+            t.status = 'T1 HIT';
+            t.events.push({ type: 'T1', at: closeIso(b), price: t.target1, note: 'Target 1 — take half, stop to breakeven' });
+          }
+          if (minute >= opts.exitMinute) {
+            close(o, 'TIME EXIT', 'TIME EXIT', b, b.close, `Closed at ${hhmm(opts.exitMinute)} ET time exit`);
+            open = null;
+          }
+        }
+      }
+      // Either still open, or it closed on this bar — the next setup starts from the next bar.
+      continue;
+    }
+
+    if (minute >= lastEntryMinute) continue;
+    if (opts.earliestSetupMinute !== undefined && minute < opts.earliestSetupMinute) continue;
+
+    const medVol = median(bars.slice(5, i).map((x) => x.volume));
+    const c = detect(bars, i, side, vwaps, medVol);
+    if (!c || (cooldownUntil.get(c.strategy) ?? -1) > i) continue;
+    const entry = ROUND(c.entry);
+    const stop = ROUND(c.stop);
+    const risk = sign * (entry - stop);
+    // Need a real stop distance, and price must still be within 1.5R of entry.
+    if (!(risk >= 0.02) || sign * (b.close - entry) > risk * 1.5) continue;
+    const t: PlannedTrade = {
+      id: `${side}-${b.time}`,
+      side,
+      strategy: c.strategy,
+      kind: c.kind,
+      entryType: c.entryType,
+      entry,
+      stop,
+      target1: ROUND(entry + sign * risk),
+      target2: ROUND(entry + sign * 2 * risk),
+      exitBy: hhmm(opts.exitMinute) + ' ET',
+      reasons: c.reasons,
+      footprint: {
+        volumeX: c.volumeX === null ? null : ROUND(c.volumeX),
+        vwap: ROUND(vwaps[i]),
+        priceVsVwapPct: ROUND((b.close / vwaps[i] - 1) * 100),
+      },
+      createdAt: closeIso(b),
+      status: 'SETUP',
+      active: true,
+      events: [{ type: 'SETUP', at: closeIso(b), price: ROUND(b.close), note: c.strategy }],
+      exitPrice: null,
+      resultR: null,
+    };
+    trades.push(t);
+    open = { t, createdIdx: i, entered: false, t1: false, stopNow: stop };
+  }
+  return trades;
+}
+
+/** Newest first, active trades ahead of closed ones. */
+export function sortTrades(trades: PlannedTrade[]): PlannedTrade[] {
+  return [...trades].sort((a, b) => Number(b.active) - Number(a.active) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
