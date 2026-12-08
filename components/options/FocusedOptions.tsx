@@ -67,6 +67,7 @@ const KIND_LABEL: Record<PlannedTrade['kind'], string> = {
   before: 'Before institutions',
   with: 'With institutions',
   structure: 'Structure',
+  reversion: 'Mean reversion · 15m',
 };
 
 function nextStep(t: PlannedTrade): string {
@@ -399,6 +400,9 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
           </p>
           <p>
             <b>Structure:</b> opening-range breakout, VWAP {side === 'call' ? 'reclaim' : 'rejection'}, liquidity sweep and reclaim — entry on the retest.
+          </p>
+          <p>
+            <b>Mean reversion · 15-minute candles:</b> a completed 15-minute candle that stretches more than 2 standard deviations {side === 'call' ? 'below' : 'above'} session VWAP and closes back in the {side === 'call' ? 'upper' : 'lower'} half of its range. Entry is a stop order just beyond the candle&apos;s {side === 'call' ? 'high' : 'low'}, stop beyond its wick, final target VWAP (or 2R if closer).
           </p>
           <p>
             <b>Exits:</b> stop at the setup&apos;s invalidation; half at 1R with the stop moved to breakeven; the rest at 2R; anything open is closed at the time exit. A setup that runs to 1R without an entry is marked missed — never chased.

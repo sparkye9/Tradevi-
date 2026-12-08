@@ -139,4 +139,53 @@ const ok = (name: string, cond: boolean) => {
   ok('malformed bar is dropped, engine still runs', Array.isArray(planTrades(broken, 'call', opts)));
 }
 
+// ── 10. Mean reversion on 15-minute candles ──────────────────────────────
+{
+  // 9:30–9:58 heavy, flat at 100 (VWAP ≈ 99.9). 9:59 flushes to 98.5. The
+  // 10:00–10:14 candle stretches to 98.20 (far below VWAP − 2σ) and closes
+  // back at 98.50, upper half of its range. Then price recovers toward VWAP.
+  const flushDay = (): PlanBar[] => {
+    const b: PlanBar[] = [];
+    for (let i = 0; i < 29; i++) b.push(bar(i, { open: 100, c: 100, high: 100.1, low: 99.9, volume: 5000 }));
+    b.push(bar(29, { open: 100, c: 98.5, high: 100, low: 98.45, volume: 3000 }));
+    const candle: Spec[] = [
+      { open: 98.5, c: 98.4, high: 98.55, low: 98.35 },
+      { open: 98.4, c: 98.25, high: 98.45, low: 98.2 },
+      { open: 98.25, c: 98.3, high: 98.35, low: 98.22 },
+    ];
+    for (let k = 0; k < 15; k++) {
+      const spec = candle[k] ?? { open: 98.4, c: k === 14 ? 98.5 : 98.45, high: 98.52, low: 98.38 };
+      b.push(bar(30 + k, { ...spec, volume: 1500 }));
+    }
+    return b;
+  };
+  const bars = flushDay();
+  const atClose = planTrades(bars, 'call', opts).find((t) => t.kind === 'reversion');
+  ok('15m flush + reclaim → mean-reversion call setup', !!atClose && atClose.status === 'SETUP' && atClose.entryType === 'breakout');
+  ok('MR entry is a buy-stop above the candle high, stop below its low', atClose!.entry === 98.56 && atClose!.stop === 98.19);
+  ok('MR final target is capped at VWAP', atClose!.target2 <= atClose!.footprint.vwap && atClose!.target2 > atClose!.target1);
+  ok('MR setup only appears once the 15m candle has closed', !planTrades(bars.slice(0, 44), 'call', opts).some((t) => t.kind === 'reversion'));
+  ok('no mean-reversion put on a flush', !planTrades(bars, 'put', opts).some((t) => t.kind === 'reversion'));
+
+  // Recovery: break the candle high, then grind back to VWAP.
+  const run = [...bars];
+  let px = 98.5;
+  for (let k = 0; k < 20; k++) {
+    px += 0.08;
+    run.push(bar(45 + k, { open: px - 0.08, c: px, high: px + 0.02, low: px - 0.1, volume: 1500 }));
+  }
+  const done = planTrades(run, 'call', opts).find((t) => t.kind === 'reversion')!;
+  ok('MR trade enters on the break and exits at the VWAP target', done.status === 'TARGET HIT' && (done.resultR ?? 0) > 0);
+
+  // Mirror image (price p → 200 − p): blow-off spike above VWAP + 2σ that is rejected → put.
+  const mirror = (b: PlanBar): PlanBar => ({ ...b, open: 200 - b.open, close: 200 - b.close, high: 200 - b.low, low: 200 - b.high });
+  const spike = planTrades(bars.map(mirror), 'put', opts).find((t) => t.kind === 'reversion');
+  ok('15m spike + rejection → mean-reversion put (sell-stop below the candle)', !!spike && spike.entry === 101.44 && spike.stop === 101.81 && spike.target2 >= spike.footprint.vwap);
+
+  // Stretched but closed on its low (no rejection) → no setup.
+  const weak = bars.slice(0, 44);
+  weak.push(bar(44, { open: 98.4, c: 98.2, high: 98.42, low: 98.18, volume: 1500 }));
+  ok('stretch that closes on its low (no rejection) → no MR setup', !planTrades(weak, 'call', opts).some((t) => t.kind === 'reversion'));
+}
+
 console.log(`\nall ${checks} trade-plan checks passed`);
