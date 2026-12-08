@@ -3,7 +3,7 @@ import { useCallback,useEffect,useState } from 'react';
 import Link from 'next/link';
 import type { FinvizQuote,FinvizResult } from '@/lib/finviz';
 import type { TradierQuotesResult } from '@/lib/tradier';
-const symbols=['SPY','QQQ','NVDA','TSLA','AMD','AAPL','IWM','META','AMZN','MSFT'];
+const symbols=['SPY','QQQ','NVDA','TSLA','AMD','AAPL','IWM','META','AMZN','MSFT','IBIT','MARA','RIOT','CLSK'];
 type Row={symbol:string;price:number|null;change:number|null;rvol:number|null;source:string;at:string|null;timeKind:string};
 const fmt=(n:number|null,d=2)=>n==null||!Number.isFinite(n)?'—':n.toFixed(d);
 export default function MarketWatch({side}:{side?:'call'|'put'}){
