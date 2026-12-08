@@ -154,22 +154,18 @@ export async function fetchTradierOptions(
   // Penny mode: fetch nearest 2 expirations to find more cheap OTM options
   const expirationsToFetch = filter?.pennyMode ? expirations.slice(0, 2) : [expirations[0]];
 
+  // Fetch the expirations in parallel — serial requests made every scan slow.
+  const settled = await Promise.allSettled(expirationsToFetch.map((exp) => fetchChain(symbol, exp, token)));
   const allOptions: OptionRow[] = [];
-  for (const exp of expirationsToFetch) {
-    try {
-      const rows = await fetchChain(symbol, exp, token);
-      allOptions.push(...rows);
-    } catch (err) {
-      if (expirationsToFetch.length === 1) {
-        return {
-          contracts: [],
-          sourceError: `Tradier chain fetch failed: ${String(err)}`,
-          source: 'Tradier',
-          lastUpdated: now,
-        };
-      }
-      // In penny mode, continue even if one expiration fails
-    }
+  for (const s of settled) if (s.status === 'fulfilled') allOptions.push(...s.value);
+  // In penny mode one failed expiration is tolerated; with a single expiration it is an error.
+  if (expirationsToFetch.length === 1 && settled[0].status === 'rejected') {
+    return {
+      contracts: [],
+      sourceError: `Tradier chain fetch failed: ${String(settled[0].reason)}`,
+      source: 'Tradier',
+      lastUpdated: now,
+    };
   }
 
   const minDelta = filter?.minDelta ?? 0.20;

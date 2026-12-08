@@ -70,8 +70,20 @@ export default function ChainViewer({ picks, initialSide='call' }: { picks: stri
       const qs = new URLSearchParams({ symbol: sym });
       if (exp) qs.set('expiration', exp);
       const res = await fetch(`/api/options/chain?${qs}`);
-      const json = (await res.json()) as ChainResult;
+      const raw = (await res.json()) as Partial<ChainResult> & { error?: string };
       if (id !== requestId.current) return;
+      // Error bodies (rate limit, 5xx) lack the chain fields — never render them as a chain.
+      const json: ChainResult = {
+        symbol: raw.symbol ?? sym,
+        underlying: raw.underlying ?? null,
+        expirations: Array.isArray(raw.expirations) ? raw.expirations : [],
+        expiration: raw.expiration ?? null,
+        rows: Array.isArray(raw.rows) ? raw.rows : [],
+        hasGreeks: raw.hasGreeks ?? false,
+        source: raw.source ?? '',
+        lastUpdated: raw.lastUpdated ?? new Date().toISOString(),
+        sourceError: raw.sourceError ?? (!res.ok || !Array.isArray(raw.rows) ? raw.error ?? `Chain unavailable (HTTP ${res.status})` : undefined),
+      };
       setData(json);
       if (!exp && json.expiration) setExpiration(json.expiration);
     } catch {
