@@ -3,7 +3,8 @@ import { useState } from 'react';
 import type { Callout, CalloutEvent } from '@/lib/premarket/engine';
 
 export const etTime = (sec: number) => new Date(sec * 1000).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
-export const minsLabel = (m: number) => `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`;
+export const minsLabel = (m0: number) => { const m = ((m0 % 1440) + 1440) % 1440; return `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`; };
+export const SESSION_LABEL = { overnight: 'Overnight', premarket: 'Pre-market', regular: 'Regular-hours', afterhours: 'After-hours' } as const;
 export const money = (x: number | null | undefined, d = 2) => (x == null || !Number.isFinite(x) ? '—' : `$${x.toFixed(d)}`);
 
 export const STATUS_LABEL: Record<Callout['status'], { text: string; tone: string }> = {
@@ -52,7 +53,7 @@ export default function CalloutCard({ c, stale }: { c: Callout; stale?: boolean 
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-lg font-bold">{c.symbol} — <span className={c.side === 'long' ? 'text-tv-green' : 'text-tv-red'}>{c.side.toUpperCase()}</span></h3>
-          <p className="text-[11px] uppercase tracking-wide text-tv-muted">{scalp ? 'Pre-market scalp' : 'Hold into open'} · Hypothetical (paper)</p>
+          <p className="text-[11px] uppercase tracking-wide text-tv-muted">{scalp ? `${SESSION_LABEL[c.session ?? 'premarket']} scalp` : 'Hold into open'} · Hypothetical (paper)</p>
         </div>
         <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${st.tone}`}>{st.text}</span>
       </header>

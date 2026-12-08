@@ -30,6 +30,7 @@ export async function GET(request: Request) {
       intl,
       sources: m.sources,
       errors: m.errors,
+      calloutSession: m.calloutSession,
       session: { label: m.session.label, session: m.session.session, todayEt: m.session.todayEt, minutesEt: m.session.minutesEt },
       config: cfg,
       disclaimer: 'Paper / hypothetical callouts from free, possibly delayed data. Not live trade signals and not financial advice.',

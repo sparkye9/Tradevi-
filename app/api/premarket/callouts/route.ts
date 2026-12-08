@@ -4,7 +4,7 @@ import { rateLimit } from '@/lib/rateLimit';
 import { type YFCandle } from '@/lib/yahooChart';
 import { getToken, tradierGet, fetchTradierQuotes } from '@/lib/tradier';
 import { analyzeStructure, etStamp } from '@/lib/structure';
-import { researchSession, inResearchSession } from '@/lib/overnightSession';
+import { calloutSession, inCalloutSession } from '@/lib/overnightSession';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -46,10 +46,10 @@ function etDeadline(day: string, hour: number, minute: number): string {
   return `${day} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} ET`;
 }
 function generate(symbol: string, bars: YFCandle[], now: Date): Callout[] {
-  const session = researchSession(now);
+  const session = calloutSession(now);
   const today = session.tradingDate;
   const overnight = session.kind === 'OVERNIGHT';
-  const sessionBars = Array.from(new Map(bars.filter(b => inResearchSession(b.time,session) && b.time + 60 <= now.getTime()/1000 && b.low>0 && b.high>=Math.max(b.open,b.close) && b.low<=Math.min(b.open,b.close) && b.volume>=0).map(b=>[b.time,b])).values()).sort((a,b)=>a.time-b.time);
+  const sessionBars = Array.from(new Map(bars.filter(b => inCalloutSession(b.time,session) && b.time + 60 <= now.getTime()/1000 && b.low>0 && b.high>=Math.max(b.open,b.close) && b.low<=Math.min(b.open,b.close) && b.volume>=0).map(b=>[b.time,b])).values()).sort((a,b)=>a.time-b.time);
   // No after-the-fact candidates from yesterday. A minimum of 12 observed bars is required.
   if (sessionBars.length < 12) return [];
   const last = sessionBars[sessionBars.length - 1];
@@ -103,7 +103,7 @@ function generate(symbol: string, bars: YFCandle[], now: Date): Callout[] {
     ...base, id: `${today}-${session.kind}-${symbol}-scalp`, kind: 'QUICK_SCALP',
     target1: round(entry + (up ? 1 : -1) * oneR),
     target2: round(entry + (up ? 1 : -1) * oneR * 2),
-    expiresAt: overnight ? etDeadline(today,4,0) : etDeadline(today,9,25),
+    expiresAt: etDeadline(overnight ? today : session.startDate, Math.floor(session.deadlineMinute / 60), session.deadlineMinute % 60),
   };
   const hold: Callout = {
     ...base, id: `${today}-${symbol}-open`, kind: 'HOLD_INTO_OPEN',
@@ -112,36 +112,37 @@ function generate(symbol: string, bars: YFCandle[], now: Date): Callout[] {
     expiresAt: etDeadline(today, 10, 0),
     rationale: [...reasons, 'Conditional opening continuation: revalidate after 9:30 ET'],
   };
-  return session.kind==='CLOSED'?[]:overnight?[scalp]:[scalp,{...hold,riskReward:3}];
+  // Quick scalps in every session; the hold-into-open setup only exists before the bell.
+  return session.kind==='CLOSED'?[]:session.kind==='PREMARKET'?[scalp,{...hold,riskReward:3}]:[scalp];
 }
 
 type Row = { timestamp:number; open:number; high:number; low:number; close:number; volume:number };
 export async function GET(request: Request) {
  const limited=rateLimit(request,'premarket-callouts',{capacity:12,perMinute:6}); if(limited)return limited;
  const now=new Date(), clock=sessionTime(now), token=getToken();
- const session=researchSession(now), closed=session.kind==='CLOSED';
+ const session=calloutSession(now), closed=session.kind==='CLOSED';
  const sandbox=process.env.TRADIER_ENV==='sandbox';
  const quoteResult= token && !sandbox ? await fetchTradierQuotes(WATCH.map(w=>w.symbol)) : null;
  const results=await Promise.all(WATCH.map(async item=>{
   const q=quoteResult?.quotes.find(x=>x.symbol===item.symbol);
   const age=q?.quoteTime?(now.getTime()-Date.parse(q.quoteTime))/1000:Infinity;
-  const fresh=!!q&&typeof q.price==='number'&&Number.isFinite(q.price)&&q.price>0&&age>=0&&age<=90&&(!closed&&inResearchSession(Date.parse(q.quoteTime!)/1000,session));
+  const fresh=!!q&&typeof q.price==='number'&&Number.isFinite(q.price)&&q.price>0&&age>=0&&age<=90&&(!closed&&inCalloutSession(Date.parse(q.quoteTime!)/1000,session));
   const base={symbol:item.symbol,name:item.name,price:q?.price??null,quoteTime:q?.quoteTime??null,fresh};
   const wait=(reason:string)=>({...base,status:'WAIT',reason,callouts:[] as Callout[]});
-  if(closed)return wait('Research windows: 9 PM–4 AM overnight, 4 AM–9:25 AM premarket, eligible trading dates only');
+  if(closed)return wait('Market closed: callouts run overnight (9 PM–4 AM), pre-market (4–9:30 AM), regular hours and after-hours (to 8 PM) on trading days only');
   if(!token||sandbox)return wait('Production Tradier connection required');
   if(!fresh)return wait(quoteResult?.sourceError??'No recent trade timestamp from provider');
   try{
    const day=clock.day;
-   const start=session.startDate+(session.kind==='OVERNIGHT'?' 21:00':' 04:00');
+   const start=session.startDate+' '+String(Math.floor(session.startMinute/60)).padStart(2,'0')+':'+String(session.startMinute%60).padStart(2,'0');
    const data=await tradierGet<{series:{data:Row[]|Row}|null}>('/markets/timesales?symbol='+item.symbol+'&interval=1min&start='+encodeURIComponent(start)+'&end='+encodeURIComponent(day+' '+String(Math.floor(clock.minutes/60)).padStart(2,'0')+':'+String(clock.minutes%60).padStart(2,'0'))+'&session_filter=all',token);
    const raw=data.series?.data;const rows=Array.isArray(raw)?raw:raw?[raw]:[];
    const candles=rows.map(b=>({time:b.timestamp>1e12?b.timestamp/1000:b.timestamp,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})).filter(b=>Object.values(b).every(Number.isFinite)).sort((a,b)=>a.time-b.time);
-   const observed=candles.filter(b=>inResearchSession(b.time,session)&&b.time+60<=now.getTime()/1000);
+   const observed=candles.filter(b=>inCalloutSession(b.time,session)&&b.time+60<=now.getTime()/1000);
    if(!observed.length || now.getTime()/1000-(observed[observed.length-1].time+60)>180) return wait('No recent completed session bars from Tradier; overnight coverage not verified');
    const callouts=generate(item.symbol,candles,now).map(c=>({...c,observedPrice:q!.price!,observedAt:q!.quoteTime!,status:(c.status==='INVALIDATED'||(c.direction==='LONG'?q!.price!<=c.stop:q!.price!>=c.stop)?'INVALIDATED':'PREPARE') as Status}));
    return {...base,status:callouts.length?'PREPARE':'WAIT',reason:callouts.length?'Fresh quote and setup aligned; confirm spread and trigger manually': 'No qualified fresh setup or entry window ended',callouts};
   }catch(e){return wait(e instanceof Error?e.message:'Timesales unavailable');}
  }));
- return NextResponse.json({schema:'tradev.premarket.callouts.v1',asOf:now.toISOString(),mode:'MANUAL_CALLOUTS',feed:'Tradier production quotes and requested extended-hours bars; overnight coverage not guaranteed; freshness gated',session:session.kind,watchlist:WATCH,market:results.map(({callouts,...row})=>row),callouts:results.flatMap(r=>r.callouts).sort((a,b)=>b.score-a.score),notes:['Manual callouts only; no orders or fills.']},{headers:{'Cache-Control':'no-store'}});
+ return NextResponse.json({schema:'tradev.premarket.callouts.v1',asOf:now.toISOString(),mode:'MANUAL_CALLOUTS',feed:'Tradier production quotes and 1-minute bars for the current session (overnight, pre-market, regular or after-hours); overnight coverage not guaranteed; freshness gated',session:session.kind,watchlist:WATCH,market:results.map(({callouts,...row})=>row),callouts:results.flatMap(r=>r.callouts).sort((a,b)=>b.score-a.score),notes:['Manual callouts only; no orders or fills.']},{headers:{'Cache-Control':'no-store'}});
 }

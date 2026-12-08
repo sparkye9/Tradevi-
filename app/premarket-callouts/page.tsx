@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import CalloutCard, { EVENT_TONE, STATUS_LABEL, etTime, minsLabel, money } from '@/components/premarket/CalloutCard';
-import { DEFAULT_CONFIG, PREMARKET_OPTIONS_SOURCES, sanitizeConfig, type CalloutConfig } from '@/lib/premarket/config';
+import CalloutCard, { EVENT_TONE, SESSION_LABEL, STATUS_LABEL, etTime, minsLabel, money } from '@/components/premarket/CalloutCard';
+import { ALL_SESSIONS, DEFAULT_CONFIG, PREMARKET_OPTIONS_SOURCES, SESSION_WINDOWS, sanitizeConfig, type CalloutConfig } from '@/lib/premarket/config';
 import type { Callout } from '@/lib/premarket/engine';
 import { paperResult, paperStats, type PaperResult } from '@/lib/premarket/paper';
 import type { MorningResult, OpeningLean, SymbolReadout } from '@/lib/premarket/run';
@@ -9,7 +9,7 @@ import type { IntlMarket } from '@/lib/premarket/context';
 import type { ScreenedOption } from '@/lib/premarket/smallAccount';
 import type { TapeSummary } from '@/lib/premarket/tape';
 
-// TradeV Pre-Market Trade Callouts (formerly the Premarket Sniper spec page).
+// TradeV Trade Callouts, two-engine version: quick scalps around the clock + hold into open.
 // Paper / hypothetical only: nothing here is connected to a brokerage or places orders.
 
 type Resp = MorningResult & {
@@ -20,6 +20,7 @@ type Resp = MorningResult & {
   sources: Record<string, string>;
   errors: string[];
   session: { label: string; session: string; todayEt: string; minutesEt: number };
+  calloutSession: 'OVERNIGHT' | 'PREMARKET' | 'REGULAR' | 'AFTER_HOURS' | 'CLOSED';
   config: CalloutConfig;
 };
 
@@ -134,11 +135,11 @@ export default function PremarketCalloutsEnginePage() {
   return <section className="space-y-5 max-w-6xl">
     <header className="space-y-2">
       <p className="text-xs font-bold tracking-[0.3em] text-tv-muted">TRADEV</p>
-      <h1 className="text-2xl font-bold">Pre-Market Trade Callouts</h1>
-      <p className="text-gray-400">Quick scalps before 9:30 AM ET and small starter positions for the opening bell — found before the move, not after it. Two-engine version with replay, small account and paper performance.</p>
+      <h1 className="text-2xl font-bold">Trade Callouts — around the clock</h1>
+      <p className="text-gray-400">Quick scalps in every session — overnight (9 PM–4 AM), pre-market, regular hours and after-hours (to 8 PM ET) — plus small starter positions for the opening bell. Found before the move, not after it. Closed on weekends, exchange holidays and the 8–9 PM pause.</p>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className={`rounded-full border px-3 py-1 font-semibold ${data?.mode === 'live' ? 'border-tv-green/50 text-tv-green' : 'border-tv-amber/50 text-tv-amber'}`}>
-          {data ? (data.mode === 'live' ? 'Live paper mode' : `Replay of ${dayLabel(data.day)}`) : 'Loading…'}
+          {data ? (data.mode === 'live' ? `Live paper mode · ${data.liveSession ? SESSION_LABEL[data.liveSession] : ''} session` : `Replay of ${dayLabel(data.day)}`) : 'Loading…'}
         </span>
         <span className="rounded-full border border-tv-border px-3 py-1 text-tv-muted">Paper / hypothetical — no orders are placed</span>
         {data && <label className="flex items-center gap-1 text-tv-muted">Morning
@@ -152,7 +153,7 @@ export default function PremarketCalloutsEnginePage() {
         <span>ES bias <b className={tone(data.overview.es.bias)}>{cap(data.overview.es.bias)}</b></span>
         <span>NQ bias <b className={tone(data.overview.nq.bias)}>{cap(data.overview.nq.bias)}</b></span>
         <span>VIX trend <b className={tone(data.overview.vix.trend)}>{cap(data.overview.vix.trend)}</b></span>
-        <span className="text-tv-muted">{data.session.label}</span>
+        <span className="text-tv-muted">{data.calloutSession === 'OVERNIGHT' ? 'Overnight session (9 PM–4 AM ET; venue and broker coverage varies)' : data.session.label}</span>
       </div>}
     </header>
 
@@ -167,7 +168,7 @@ export default function PremarketCalloutsEnginePage() {
 
     {data && tab === 'overview' && <Overview d={data} />}
     {data && tab === 'scalps' && <CalloutList title="Quick scalp callouts" cs={visible(scalps)} total={scalps.length} staleBy={staleBy} showEnded={showEnded} setShowEnded={setShowEnded}
-      note={`Liquidity sweep → displacement → limit order on the retrace. Entries ${minsLabel(data.config.scalp.entryStart)}–${minsLabel(data.config.scalp.entryEnd)}, every scalp closed by ${minsLabel(data.config.scalp.exitDeadline)}. Timeframes 1m (with 3m/5m context).`} />}
+      note={`Liquidity sweep → displacement → limit order on the retrace, in every enabled session (${data.config.sessions.map((k) => SESSION_LABEL[k]).join(', ')}). Each scalp closes 5 minutes before its session ends; pre-market entries ${minsLabel(data.config.scalp.entryStart)}–${minsLabel(data.config.scalp.entryEnd)}. Sessions with data this day: ${data.sessionsWithData.map((k) => SESSION_LABEL[k]).join(', ') || 'none'}. Overnight bars come from Tradier only where it has them.`} />}
     {data && tab === 'hold' && <>
       <CalloutList title="Hold into open" cs={visible(holds)} total={holds.length} staleBy={staleBy} showEnded={showEnded} setShowEnded={setShowEnded}
         note={`15-minute trend + ES/NQ bias + pre-market VWAP → ${Math.round(data.config.hold.starterShare * 100)}% starter on a pullback. Separate engine: a losing scalp never becomes a hold.`} />
@@ -216,7 +217,7 @@ function Overview({ d }: { d: Resp }) {
       {feed.length ? <ol className="space-y-2">{feed.map((e, i) => <li key={i} className="text-sm border-t border-tv-border pt-2">
         <div className="flex gap-2 items-baseline"><span className="font-mono text-xs text-tv-muted">{etTime(e.time)}</span><span className={`font-semibold text-xs ${EVENT_TONE[e.kind] ?? ''}`}>{e.kind}</span><span className="text-xs">{e.c.symbol} {e.c.side} · {e.c.engine === 'scalp' ? 'scalp' : 'hold'}</span></div>
         <p className="text-xs text-gray-400">{e.note}</p>
-      </li>)}</ol> : <p className="text-sm text-tv-muted">No callouts yet. Scanning starts at 4:00 AM ET; entries from 7:00 AM.</p>}
+      </li>)}</ol> : <p className="text-sm text-tv-muted">No callouts yet. Scalps scan overnight from 9 PM, pre-market from 4 AM, regular hours and after-hours to 8 PM ET on trading days.</p>}
     </Panel>
     <div className="space-y-4">
       <Panel title="Right now">
@@ -422,19 +423,21 @@ function Settings({ cfg, setCfg, alerts, setAlerts }: { cfg: CalloutConfig; setC
   return <div className="space-y-4">
     <Panel title="Two independent engines" note="Proposed configurable defaults, not fixed trading rules.">
       <table className="w-full text-sm"><thead><tr className="text-left text-tv-muted text-xs"><th className="font-normal">Feature</th><th className="font-normal">Quick scalp</th><th className="font-normal">Hold into open</th></tr></thead><tbody>{[
-        ['Scanning begins', minsLabel(cfg.scalp.scanStart), minsLabel(cfg.hold.scanStart)],
-        ['Primary entry window', `${minsLabel(cfg.scalp.entryStart)}–${minsLabel(cfg.scalp.entryEnd)}`, `${minsLabel(cfg.hold.entryStart)}–${minsLabel(cfg.hold.entryEnd)}`],
+        ['Sessions', cfg.sessions.map((k) => SESSION_LABEL[k]).join(', ') || 'none', 'Pre-market only'],
+        ['Entry windows', `Overnight 9:15 PM–3:40 AM · pre-market ${minsLabel(cfg.scalp.entryStart)}–${minsLabel(cfg.scalp.entryEnd)} · regular 9:35 AM–3:40 PM · after-hours 4:05–7:40 PM`, `${minsLabel(cfg.hold.entryStart)}–${minsLabel(cfg.hold.entryEnd)}`],
         ['Timeframes', '1m, 3m, 5m', '5m, 15m, 1H'],
         ['Expected duration', `2–${cfg.scalp.maxHoldMin} minutes`, '15–180 minutes'],
         ['Position size', 'Risk-based', `Starter ${Math.round(cfg.hold.starterShare * 100)}% of planned size`],
-        ['Exit window', `Before ${minsLabel(cfg.scalp.exitDeadline)}`, `Before or after open (final ${minsLabel(cfg.hold.finalExit)})`],
+        ['Exit window', '5 minutes before its session ends (3:55 AM, 9:25 AM, 3:55 PM, 7:55 PM)', `Before or after open (final ${minsLabel(cfg.hold.finalExit)})`],
         ['Objective', 'Capture quick momentum', 'Capture opening expansion'],
       ].map(([a, b, c]) => <tr key={a} className="border-t border-tv-border"><td className="py-1">{a}</td><td>{b}</td><td>{c}</td></tr>)}</tbody></table>
     </Panel>
     <Panel title="Scanner settings">
       <label className="text-xs text-tv-muted flex flex-col gap-1">Symbols (comma separated, up to 12)
         <input value={draft.symbols.join(', ')} onChange={(e) => setDraft({ ...draft, symbols: e.target.value.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean) })} className="bg-transparent border border-tv-border rounded px-2 py-1 text-sm text-white" /></label>
-      <h3 className="text-sm font-semibold pt-2">Quick scalp</h3>
+      <h3 className="text-sm font-semibold pt-2">Sessions for quick scalps</h3>
+      <div className="flex flex-wrap gap-3">{ALL_SESSIONS.map((k) => <label key={k} className="text-sm flex items-center gap-1"><input type="checkbox" checked={draft.sessions.includes(k)} onChange={(e) => setDraft({ ...draft, sessions: e.target.checked ? ALL_SESSIONS.filter((x) => x === k || draft.sessions.includes(x)) : draft.sessions.filter((x) => x !== k) })} /> {SESSION_LABEL[k]}</label>)}</div>
+      <h3 className="text-sm font-semibold pt-2">Quick scalp (pre-market window; other sessions use fixed windows)</h3>
       <div className="flex flex-wrap gap-3">{time('scalp', 'entryStart', 'Entries from')}{time('scalp', 'entryEnd', 'Entries until')}{time('scalp', 'exitDeadline', 'Exit deadline')}{num('scalp', 'maxHoldMin', 'Max hold (min)')}{num('scalp', 'prepareValidMin', 'Prepare alert valid (min)')}{num('scalp', 'displacementAtr', 'Displacement (× ATR)', 0.1)}{num('scalp', 'minRR', 'Min reward:risk', 0.1)}{num('scalp', 'partialShare', 'Partial at T1 (0–1)', 0.05)}</div>
       <h3 className="text-sm font-semibold pt-2">Hold into open</h3>
       <div className="flex flex-wrap gap-3">{time('hold', 'entryStart', 'Entries from')}{time('hold', 'entryEnd', 'Entries until')}{time('hold', 'finalExit', 'Final exit')}{num('hold', 'starterShare', 'Starter share (0–1)', 0.05)}{num('hold', 'zoneAtr', 'Zone width (× ATR 5m)', 0.05)}{num('hold', 'minRR', 'Min reward:risk', 0.1)}</div>
@@ -449,16 +452,20 @@ function Settings({ cfg, setCfg, alerts, setAlerts }: { cfg: CalloutConfig; setC
     <Panel title="Alerts" note="Browser notifications for prepare-entry, entry, partial, reduce and exit events. The page must stay open (a phone may pause it when locked).">
       <label className="text-sm flex items-center gap-2"><input type="checkbox" checked={alerts} onChange={(e) => setAlerts(e.target.checked)} /> Notify me while this page is open</label>
     </Panel>
-    <Panel title="Proposed bot schedule (ET)">
+    <Panel title="Bot schedule (ET, trading days)">
       <table className="w-full text-sm"><tbody>{[
-        ['3:00 AM', 'Overnight and London activity (ES/NQ, international closes)'],
-        ['4:00 AM', 'Equity pre-market scanning begins (both engines)'],
-        ['7:00 AM', 'Entry window opens for scalps and starter positions'],
+        ['9:00 PM (prior evening)', `Overnight session scalps (entries ${minsLabel(SESSION_WINDOWS.overnight.entryStart)}–${minsLabel(SESSION_WINDOWS.overnight.entryEnd)}, all closed by ${minsLabel(SESSION_WINDOWS.overnight.exitDeadline)})`],
+        ['4:00 AM', 'Pre-market scanning begins (both engines)'],
+        [minsLabel(cfg.scalp.entryStart), 'Pre-market scalp entries open'],
+        ['7:00 AM', 'Hold-into-open starter entries open'],
         ['7:30 AM', 'Pre-market options session begins for eligible names'],
         [minsLabel(cfg.scalp.entryEnd), 'Last new scalp entry'],
-        [minsLabel(cfg.scalp.exitDeadline), 'Every scalp closed; pre-market options session ends'],
+        [minsLabel(cfg.scalp.exitDeadline), 'Pre-market scalps closed; pre-market options session ends'],
         ['9:30 AM', 'Regular market opens — hold-into-open management'],
+        ['9:35 AM', 'Regular-hours scalps (entries to 3:40 PM, closed by 3:55 PM)'],
         [minsLabel(cfg.hold.finalExit), 'Final exit for held positions'],
+        ['4:05 PM', 'After-hours scalps (entries to 7:40 PM, closed by 7:55 PM)'],
+        ['8:00–9:00 PM', 'Daily pause — no callouts'],
       ].map(([t, a]) => <tr key={t} className="border-t border-tv-border"><td className="py-1.5 pr-4 font-mono whitespace-nowrap">{t}</td><td>{a}</td></tr>)}</tbody></table>
     </Panel>
   </div>;

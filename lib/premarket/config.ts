@@ -72,7 +72,34 @@ export interface SmallAccountConfig {
   maxDte: number;
 }
 
+export type SessionKey = 'overnight' | 'premarket' | 'regular' | 'afterhours';
+
+/**
+ * Quick-scalp windows for every session, in ET minutes. Overnight runs from
+ * 9 PM on the previous date and uses a continuous clock past midnight
+ * (4:00 AM = 240 + 1440 = 1680). Pre-market uses the editable scalp settings.
+ * Hold-into-open stays a pre-market-only setup.
+ */
+export interface SessionWindow { key: SessionKey; label: string; start: number; end: number; entryStart: number; entryEnd: number; exitDeadline: number }
+export const SESSION_WINDOWS: Record<Exclude<SessionKey, 'premarket'>, SessionWindow> = {
+  overnight: { key: 'overnight', label: 'Overnight', start: hm(21), end: hm(28), entryStart: hm(21, 15), entryEnd: hm(27, 40), exitDeadline: hm(27, 55) },
+  regular: { key: 'regular', label: 'Regular hours', start: hm(9, 30), end: hm(16), entryStart: hm(9, 35), entryEnd: hm(15, 40), exitDeadline: hm(15, 55) },
+  afterhours: { key: 'afterhours', label: 'After-hours', start: hm(16), end: hm(20), entryStart: hm(16, 5), entryEnd: hm(19, 40), exitDeadline: hm(19, 55) },
+};
+export const ALL_SESSIONS: SessionKey[] = ['overnight', 'premarket', 'regular', 'afterhours'];
+
+export function sessionWindow(key: SessionKey, cfg: CalloutConfig, earlyClose = false): SessionWindow {
+  if (key === 'premarket') return { key, label: 'Pre-market', start: hm(4), end: hm(9, 30), entryStart: cfg.scalp.entryStart, entryEnd: cfg.scalp.entryEnd, exitDeadline: cfg.scalp.exitDeadline };
+  const w = SESSION_WINDOWS[key];
+  if (!earlyClose) return w;
+  if (key === 'regular') return { ...w, end: hm(13), entryEnd: hm(12, 40), exitDeadline: hm(12, 55) };
+  if (key === 'afterhours') return { ...w, start: hm(13), end: hm(17), entryStart: hm(13, 5), entryEnd: hm(16, 40), exitDeadline: hm(16, 55) };
+  return w;
+}
+
 export interface CalloutConfig {
+  /** Sessions the quick-scalp engine calls out in. */
+  sessions: SessionKey[];
   symbols: string[];
   scalp: ScalpConfig;
   hold: HoldConfig;
@@ -83,10 +110,11 @@ export interface CalloutConfig {
 export const DEFAULT_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'NVDA', 'TSLA', 'AAPL', 'AMD', 'META'];
 
 export const DEFAULT_CONFIG: CalloutConfig = {
+  sessions: ALL_SESSIONS,
   symbols: DEFAULT_SYMBOLS,
   scalp: {
     scanStart: hm(4),
-    entryStart: hm(7),
+    entryStart: hm(4, 15),
     entryEnd: hm(9, 15),
     exitDeadline: hm(9, 25),
     maxHoldMin: 20,
@@ -198,5 +226,6 @@ export function sanitizeConfig(raw: Partial<CalloutConfig> | undefined): Callout
     minAbsDelta: num(m.minAbsDelta, 0, 0.9, d.small.minAbsDelta),
     maxDte: num(m.maxDte, 0, 60, d.small.maxDte),
   };
-  return { symbols: symbols.length ? symbols : d.symbols, scalp, hold, risk, small };
+  const sessions = Array.isArray(raw?.sessions) ? ALL_SESSIONS.filter((k) => raw!.sessions!.includes(k)) : d.sessions;
+  return { sessions, symbols: symbols.length ? symbols : d.symbols, scalp, hold, risk, small };
 }

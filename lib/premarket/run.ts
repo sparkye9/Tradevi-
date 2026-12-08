@@ -3,10 +3,11 @@
  * page shows: market overview, callouts, institutional-activity readouts and
  * opening-bell leans. Pure: all data is passed in.
  */
-import type { CalloutConfig } from './config';
+import { sessionWindow, type CalloutConfig, type SessionKey } from './config';
+import { earlyCloseOn } from '../marketHolidays';
 import { combinedBias, correlation5m, futuresBiasAt, vixTrendAt, type FuturesBias } from './context';
 import { runHold, runScalp, type Bias, type Callout } from './engine';
-import { buildDay, datesIn, trendAt, type BarSignals, type DayLevels, type EtBar } from './levels';
+import { buildDay, buildSession, datesIn, trendAt, type BarSignals, type DayLevels, type DaySeries, type EtBar, type LevelRef } from './levels';
 
 export interface SymbolInput { symbol: string; bars: EtBar[]; source: string; error?: string }
 
@@ -52,8 +53,12 @@ export interface OpeningLean {
 export interface MorningResult {
   day: string;
   mode: 'live' | 'replay';
+  /** Live only: the session running now. */
+  liveSession: SessionKey | null;
   asOf: number;
   untilMins: number;
+  /** Sessions that had bars for this trading day. */
+  sessionsWithData: SessionKey[];
   overview: {
     es: FuturesBias;
     nq: FuturesBias;
@@ -67,9 +72,17 @@ export interface MorningResult {
 const STALE_MIN = 5;
 const fmt = (x: number) => `$${x.toFixed(2)}`;
 
+const prevDate = (ymd: string) => { const d = new Date(`${ymd}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+const hiLo = (bars: EtBar[], name: string): { lows: LevelRef[]; highs: LevelRef[] } => bars.length
+  ? { lows: [{ name: `${name} low`, price: Math.min(...bars.map((b) => b.low)) }], highs: [{ name: `${name} high`, price: Math.max(...bars.map((b) => b.high)) }] }
+  : { lows: [], highs: [] };
+
 export function analyzeMorning(opts: {
   day: string;
   untilMins: number;
+  /** Bars at or after this time are ignored (defaults to untilMins on `day`). */
+  untilSec?: number;
+  liveSession?: SessionKey | null;
   asOf: number;
   mode: 'live' | 'replay';
   cfg: CalloutConfig;
@@ -79,7 +92,8 @@ export function analyzeMorning(opts: {
   vix: EtBar[];
 }): MorningResult {
   const { day, cfg, untilMins, asOf } = opts;
-  const cutoff = (bars: EtBar[]) => bars.filter((b) => b.ymd < day || (b.ymd === day && b.mins < untilMins));
+  const untilSec = opts.untilSec ?? Infinity;
+  const cutoff = (bars: EtBar[]) => bars.filter((b) => b.time < untilSec && (b.ymd < day || (b.ymd === day && b.mins < untilMins)));
   const es = cutoff(opts.es), nq = cutoff(opts.nq), vix = cutoff(opts.vix);
   const biasCache = new Map<number, Bias>();
   const biasFn = (t: number): Bias => {
@@ -97,23 +111,43 @@ export function analyzeMorning(opts: {
 
   const callouts: Callout[] = [];
   const readouts: SymbolReadout[] = [];
+  const sessionsWithData = new Set<SessionKey>();
   for (const s of opts.symbols) {
     const all = cutoff(s.bars);
-    const series = buildDay(all, day, untilMins, {
+    const det = {
       displacementAtr: cfg.scalp.displacementAtr,
       displacementBodyShare: cfg.scalp.displacementBodyShare,
       swingStrength: 2,
       unusualVolMultiple: 3,
-    });
-    if (series.bars.length) {
-      callouts.push(...runScalp(s.symbol, series, cfg, biasFn));
-      callouts.push(...runHold(s.symbol, series, cfg, biasFn));
+    };
+    const series = buildDay(all, day, untilMins, det);
+    // Hold into open: pre-market only, managed through the bell on the 4 AM series.
+    if (series.bars.length) callouts.push(...runHold(s.symbol, series, cfg, biasFn));
+    // Quick scalps: every enabled session, each its own series and window.
+    const early = Boolean(earlyCloseOn(day));
+    const todays = all.filter((b) => b.ymd === day);
+    let overnightSeries: DaySeries | null = null;
+    for (const key of cfg.sessions) {
+      const w = sessionWindow(key, cfg, early);
+      const startDate = key === 'overnight' ? prevDate(day) : day;
+      if (key === 'overnight' && startDate < '2026-12-06') continue; // overnight venues launched Dec 6, 2026
+      const extra = key === 'regular' ? hiLo(todays.filter((b) => b.mins >= 240 && b.mins < 570), 'pre-market')
+        : key === 'afterhours' ? hiLo(todays.filter((b) => b.mins >= 570 && b.mins < w.start), 'regular-session')
+        : { lows: [], highs: [] };
+      const ss = buildSession(all, day, startDate, w.start, w.end, untilSec, det, extra);
+      if (!ss.bars.length) continue;
+      sessionsWithData.add(key);
+      if (key === 'overnight') overnightSeries = ss;
+      callouts.push(...runScalp(s.symbol, ss, cfg, biasFn, w));
     }
-    readouts.push(readout(s, series.bars, series.signals, series.levels, series.baselineDays, asOf, esToday, opts.mode, biasFn));
+    if (series.bars.length) sessionsWithData.add('premarket');
+    const rs = series.bars.length ? series : overnightSeries ?? series;
+    readouts.push(readout(s, rs.bars, rs.signals, rs.levels, rs.baselineDays, asOf, esToday, opts.mode, biasFn));
   }
   callouts.sort((a, b) => a.createdAt - b.createdAt);
   return {
-    day, mode: opts.mode, asOf, untilMins,
+    day, mode: opts.mode, liveSession: opts.liveSession ?? null, asOf, untilMins,
+    sessionsWithData: (['overnight', 'premarket', 'regular', 'afterhours'] as SessionKey[]).filter((k) => sessionsWithData.has(k)),
     overview: { es: esBias, nq: nqBias, bias: combinedBias(esBias.bias, nqBias.bias), vix: vixTrendAt(vix, day, asOf) },
     symbols: readouts,
     callouts,

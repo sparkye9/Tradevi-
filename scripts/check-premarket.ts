@@ -11,6 +11,7 @@ import { screenOption, shareSizing } from '../lib/premarket/smallAccount';
 import { summarizeTape } from '../lib/premarket/tape';
 import { combinedBias, futuresBiasAt } from '../lib/premarket/context';
 import { analyzeMorning } from '../lib/premarket/run';
+import { calloutSession } from '../lib/overnightSession';
 import type { Candle } from '../lib/indicators';
 
 let failed = 0;
@@ -212,6 +213,53 @@ function holdDay(): Candle[] {
   check('morning: activity lists the 7:10 sweep', m.symbols[0].activity.some((a) => a.kind === 'sweep'));
   const live = analyzeMorning({ day: D2, untilMins: 436, asOf: sec(D2, 446), mode: 'live', cfg, symbols: [{ symbol: 'TEST', bars: all, source: 'test' }], es: [], nq: [], vix: [] });
   check('freshness: live data 10 min old is flagged stale', live.symbols[0].stale === true, live.symbols[0].ageMin);
+}
+
+// ─── Around the clock ───────────────────────────────────────────────────────
+{
+  const at = (iso: string) => calloutSession(new Date(iso)).kind;
+  check('session: Tue 2:00 AM ET is overnight', at('2026-12-08T07:00:00Z') === 'OVERNIGHT');
+  check('session: Tue 5:00 AM ET is pre-market', at('2026-12-08T10:00:00Z') === 'PREMARKET');
+  check('session: Tue 10:00 AM ET is regular', at('2026-12-08T15:00:00Z') === 'REGULAR');
+  check('session: Tue 5:00 PM ET is after-hours', at('2026-12-08T22:00:00Z') === 'AFTER_HOURS');
+  check('session: Tue 8:30 PM ET pause is closed', at('2026-12-09T01:30:00Z') === 'CLOSED');
+  check('session: Tue 10:00 PM ET is overnight for Wed', at('2026-12-09T03:00:00Z') === 'OVERNIGHT' && calloutSession(new Date('2026-12-09T03:00:00Z')).tradingDate === '2026-12-09');
+  check('session: Saturday noon is closed', at('2026-12-12T17:00:00Z') === 'CLOSED');
+  check('session: Friday 10 PM (into Saturday) is closed', at('2026-12-12T03:00:00Z') === 'CLOSED');
+  check('session: Christmas Day 10 AM is closed', at('2026-12-25T15:00:00Z') === 'CLOSED');
+  check('session: Christmas Eve 2 PM (early close) is after-hours', at('2026-12-24T19:00:00Z') === 'AFTER_HOURS');
+  check('session: Christmas Eve 5:30 PM is closed', at('2026-12-24T22:30:00Z') === 'CLOSED');
+
+  // The scalp pattern from above, moved to 11:10 AM (regular) and 10:10 PM the night before (overnight).
+  const E1 = '2026-12-09', E2 = '2026-12-10';
+  const pattern = (ymd: string, t0: number, base: number): Candle[] => {
+    const b: Candle[] = [];
+    for (let m = t0 - 10; m < t0; m++) b.push(bar(ymd, m, base + 0.05, base + 0.1, base - 0.02, base + 0.02));
+    b.push(bar(ymd, t0, base + 0.02, base + 0.05, base - 0.25, base, 5000));
+    b.push(bar(ymd, t0 + 1, base, base + 0.1, base - 0.02, base + 0.05));
+    b.push(bar(ymd, t0 + 2, base + 0.05, base + 0.65, base + 0.04, base + 0.6, 8000));
+    b.push(bar(ymd, t0 + 3, base + 0.6, base + 0.7, base + 0.5, base + 0.65, 4000));
+    b.push(bar(ymd, t0 + 4, base + 0.65, base + 0.68, base + 0.55, base + 0.6));
+    b.push(bar(ymd, t0 + 5, base + 0.6, base + 0.6, base + 0.4, base + 0.52));
+    let p = base + 0.52;
+    for (let m = t0 + 6; m < t0 + 22; m++) { const n = p + 0.1; b.push(bar(ymd, m, p, n + 0.02, p - 0.02, n)); p = n; }
+    return b;
+  };
+  const rawBars: Candle[] = [...noise(E1, 240, 1200, 100, 0.2)];
+  rawBars.push(...noise(E1, 1260, 1320, 100.4, 0.2), ...pattern(E1, 1340, 100.4), ...noise(E1, 1362, 1440, 102, 0.05));
+  rawBars.push(...noise(E2, 0, 240, 102, 0.05), ...noise(E2, 240, 650, 102, 0.2), ...pattern(E2, 670, 102), ...noise(E2, 692, 1200, 104, 0.05));
+  const tagged = tagEt(rawBars) as EtBar[];
+  const m = analyzeMorning({ day: E2, untilMins: 1200, asOf: sec(E2, 1200), mode: 'replay', cfg, symbols: [{ symbol: 'TEST', bars: tagged, source: 'test' }], es: [], nq: [], vix: [] });
+  const reg = m.callouts.find((c) => c.engine === 'scalp' && c.session === 'regular' && c.createdMins === 670);
+  check('regular hours: 11:10 AM sweep becomes a regular-session scalp', !!reg && reg.filledAt != null, m.callouts.filter((c) => c.session === 'regular').map((c) => `${c.createdMins}:${c.status}`));
+  check('regular hours: closed by 3:55 PM at the latest', m.callouts.filter((c) => c.session === 'regular').every((c) => c.closedAt == null || (c.closedAt - sec(E2, 0)) / 60 <= 956));
+  const night = m.callouts.find((c) => c.engine === 'scalp' && c.session === 'overnight' && c.createdMins === 1340);
+  check('overnight: 10:20 PM sweep the evening before becomes an overnight scalp for the next day', !!night && night.day === E2 && night.filledAt != null, m.callouts.filter((c) => c.session === 'overnight').map((c) => `${c.createdMins}:${c.status}`));
+  check('overnight: sessions with data include overnight and regular', m.sessionsWithData.includes('overnight') && m.sessionsWithData.includes('regular'));
+  const noNight = analyzeMorning({ day: E2, untilMins: 1200, asOf: sec(E2, 1200), mode: 'replay', cfg: sanitizeConfig({ ...cfg, sessions: ['premarket', 'regular', 'afterhours'] }), symbols: [{ symbol: 'TEST', bars: tagged, source: 'test' }], es: [], nq: [], vix: [] });
+  check('settings: turning overnight off removes overnight callouts', !noNight.callouts.some((c) => c.session === 'overnight'));
+  const pre = analyzeMorning({ day: '2026-12-04', untilMins: 1200, asOf: sec('2026-12-04', 1200), mode: 'replay', cfg, symbols: [{ symbol: 'TEST', bars: tagEt(rawBars.filter((x) => x.time < sec(E1, 0))) as EtBar[], source: 'test' }], es: [], nq: [], vix: [] });
+  check('overnight: none before the Dec 6, 2026 launch', !pre.callouts.some((c) => c.session === 'overnight'));
 }
 
 if (failed) { console.error(`\n${failed} premarket check(s) failed`); process.exit(1); }

@@ -5,7 +5,9 @@
 import { equitySession } from '../marketData/session';
 import type { CalloutConfig } from './config';
 import { INTL_MARKETS, type IntlMarket } from './context';
-import { dailyCloses, intradayAllHours, intradayWithExtended } from './data';
+import { dailyCloses, intradayAllHours, intradayWithExtended, overnightBars } from './data';
+import { calloutSession, type CalloutSessionKind } from '../overnightSession';
+import type { SessionKey } from './config';
 import { tagEt, type EtBar } from './levels';
 import { analyzeMorning, tradingDates, type MorningResult, type SymbolInput } from './run';
 
@@ -17,7 +19,18 @@ async function load(symbol: string, kind: 'equity' | 'all'): Promise<SymbolInput
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.data;
   const r = kind === 'equity' ? await intradayWithExtended(symbol) : await intradayAllHours(symbol);
-  const data: SymbolInput = { symbol, bars: tagEt(r.bars) as EtBar[], source: r.source, error: r.error };
+  let bars = r.bars;
+  let source: string = r.source;
+  // Yahoo has no 9 PM–4 AM overnight bars; add Tradier's where it has them.
+  if (kind === 'equity') {
+    const night = await overnightBars(symbol);
+    if (night.length) {
+      const seen = new Set(bars.map((b) => b.time));
+      bars = [...bars, ...night.filter((b) => !seen.has(b.time))].sort((a, b) => a.time - b.time);
+      source = `${source}+tradier overnight`;
+    }
+  }
+  const data: SymbolInput = { symbol, bars: tagEt(bars) as EtBar[], source, error: r.error };
   cache.set(key, { at: Date.now(), data });
   return data;
 }
@@ -45,7 +58,10 @@ export interface LoadedMorning {
   sources: Record<string, string>;
   errors: string[];
   session: ReturnType<typeof equitySession>;
+  calloutSession: CalloutSessionKind;
 }
+
+const SESSION_KEY: Record<CalloutSessionKind, SessionKey | null> = { OVERNIGHT: 'overnight', PREMARKET: 'premarket', REGULAR: 'regular', AFTER_HOURS: 'afterhours', CLOSED: null };
 
 /**
  * @param date  a specific past morning to replay, or undefined for "now"
@@ -62,21 +78,25 @@ export async function loadMorning(cfg: CalloutConfig, date?: string, withHistory
   const sources = Object.fromEntries([...symbols, es, nq, vix].map((s) => [s.symbol, s.source]));
   const dates = tradingDates(symbols);
   const nowSec = Math.floor(now.getTime() / 1000);
-  const liveToday = session.tradingDay && session.minutesEt >= 240 && session.minutesEt < 20 * 60;
+  // Live around the clock: overnight (for the next trading date), pre-market,
+  // regular and after-hours. Weekends, holidays and the 8–9 PM pause are closed.
+  const cs = calloutSession(now);
+  const liveKey = SESSION_KEY[cs.kind];
+  const liveDay = liveKey ? cs.tradingDate : null;
 
   const run = (day: string): MorningResult => {
-    const live = liveToday && day === session.todayEt;
+    const live = liveDay === day;
     // Live: only bars that have finished (a 1m bar at minute m closes at m+1).
-    const untilMins = live ? session.minutesEt : 20 * 60;
+    const untilMins = !live ? 20 * 60 : cs.kind === 'OVERNIGHT' ? 0 : session.minutesEt;
     const asOf = live ? nowSec : endOfDaySec(symbols, day);
-    return analyzeMorning({ day, untilMins, asOf, mode: live ? 'live' : 'replay', cfg, symbols, es: es.bars, nq: nq.bars, vix: vix.bars });
+    return analyzeMorning({ day, untilMins, untilSec: live ? nowSec - (nowSec % 60) : undefined, liveSession: live ? liveKey : null, asOf, mode: live ? 'live' : 'replay', cfg, symbols, es: es.bars, nq: nq.bars, vix: vix.bars });
   };
 
-  let day = date && dates.includes(date) ? date : liveToday ? session.todayEt : dates[dates.length - 1];
+  let day = date && (dates.includes(date) || date === liveDay) ? date : liveDay ?? dates[dates.length - 1];
   if (!day) day = session.todayEt;
   const result = run(day);
   const history = withHistory ? dates.filter((d) => d !== day).map(run) : [];
-  return { result, dates: liveToday && !dates.includes(session.todayEt) ? [...dates, session.todayEt] : dates, history, sources, errors, session };
+  return { result, dates: liveDay && !dates.includes(liveDay) ? [...dates, liveDay] : dates, history, sources, errors, session, calloutSession: cs.kind };
 }
 
 function endOfDaySec(symbols: SymbolInput[], day: string): number {

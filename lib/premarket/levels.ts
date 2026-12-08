@@ -89,14 +89,14 @@ export function priorLevels(all: EtBar[], day: string): DayLevels {
  * Average cumulative volume from 4:00 AM to each minute of the day, over the
  * prior sessions in the data (same elapsed minute). Index = minute of day.
  */
-export function volumeBaseline(all: EtBar[], day: string, maxDays = 10): { cum: Float64Array; days: number } {
+export function volumeBaseline(all: EtBar[], day: string, maxDays = 10, startMins = PRE_START): { cum: Float64Array; days: number } {
   const dates = datesIn(all).filter((d) => d < day).slice(-maxDays);
   const cum = new Float64Array(24 * 60);
   let days = 0;
   for (const d of dates) {
     const per = new Float64Array(24 * 60);
     let any = false;
-    for (const b of all) if (b.ymd === d && b.mins >= PRE_START) { per[b.mins] += b.volume; any = true; }
+    for (const b of all) if (b.ymd === d && b.mins >= startMins) { per[b.mins] += b.volume; any = true; }
     if (!any) continue;
     days++;
     let run = 0;
@@ -166,9 +166,30 @@ export const DEFAULT_DETECTORS: DetectorConfig = { displacementAtr: 1.5, displac
  * causal signals for every bar.
  */
 export function buildDay(all: EtBar[], day: string, untilMins = POST_END, cfg: DetectorConfig = DEFAULT_DETECTORS): DaySeries {
-  const levels = priorLevels(all, day);
-  const base = volumeBaseline(all, day);
   const bars = all.filter((b) => b.ymd === day && b.mins >= PRE_START && b.mins < untilMins);
+  return buildSeries(all, day, bars, cfg, { baselineStart: PRE_START });
+}
+
+/**
+ * One trading session as its own series (VWAP, highs/lows and relative volume
+ * start at the session open). Overnight bars after midnight are re-based to
+ * mins + 1440 so the session reads as one continuous clock (9 PM = 1260,
+ * 3:55 AM = 1675). Relative volume is only computed for same-day sessions.
+ */
+export function buildSession(all: EtBar[], day: string, startDate: string, startMins: number, endMins: number, untilSec: number, cfg: DetectorConfig = DEFAULT_DETECTORS, extraLevels: { lows: LevelRef[]; highs: LevelRef[] } = { lows: [], highs: [] }): DaySeries {
+  const bars: EtBar[] = [];
+  for (const b of all) {
+    if (b.time >= untilSec) continue;
+    const m = b.ymd === startDate ? b.mins : b.ymd > startDate && b.ymd === day && startDate !== day ? b.mins + 1440 : -1;
+    if (m >= startMins && m < endMins) bars.push({ ...b, mins: m });
+  }
+  bars.sort((a, b) => a.time - b.time);
+  return buildSeries(all, day, bars, cfg, { baselineStart: startDate === day ? startMins : null, extraLevels });
+}
+
+function buildSeries(all: EtBar[], day: string, bars: EtBar[], cfg: DetectorConfig, opts: { baselineStart: number | null; extraLevels?: { lows: LevelRef[]; highs: LevelRef[] } }): DaySeries {
+  const levels = priorLevels(all, day);
+  const base = opts.baselineStart == null ? { cum: new Float64Array(24 * 60), days: 0 } : volumeBaseline(all, day, 10, opts.baselineStart);
   const atrs = atrSeries(bars, 14);
   const swings = findSwings(bars, cfg.swingStrength);
   const { events } = structureEvents(bars, swings, 'close');
@@ -207,8 +228,8 @@ export function buildDay(all: EtBar[], day: string, untilMins = POST_END, cfg: D
     let sweep: BarSignals['sweep'] = null;
     const lows: LevelRef[] = [];
     const highs: LevelRef[] = [];
-    if (Number.isFinite(prevLow) && i >= 5) lows.push({ name: 'pre-market low', price: prevLow });
-    if (Number.isFinite(prevHigh) && i >= 5) highs.push({ name: 'pre-market high', price: prevHigh });
+    if (Number.isFinite(prevLow) && i >= 5) lows.push({ name: 'session low', price: prevLow });
+    if (Number.isFinite(prevHigh) && i >= 5) highs.push({ name: 'session high', price: prevHigh });
     if (levels.priorLow != null) lows.push({ name: 'prior-day low', price: levels.priorLow });
     if (levels.priorHigh != null) highs.push({ name: 'prior-day high', price: levels.priorHigh });
     if (levels.postLow != null) lows.push({ name: 'after-hours low', price: levels.postLow });
@@ -216,6 +237,7 @@ export function buildDay(all: EtBar[], day: string, untilMins = POST_END, cfg: D
     if (levels.priorClose != null) { lows.push({ name: 'prior close', price: levels.priorClose }); highs.push({ name: 'prior close', price: levels.priorClose }); }
     if (lastSwingLow && lastSwingLow.index < i) lows.push({ name: 'swing low', price: lastSwingLow.price });
     if (lastSwingHigh && lastSwingHigh.index < i) highs.push({ name: 'swing high', price: lastSwingHigh.price });
+    if (opts.extraLevels) { lows.push(...opts.extraLevels.lows); highs.push(...opts.extraLevels.highs); }
     // Must trade beyond the level by a margin, and each level can be swept once.
     const margin = Math.max(0.01, 0.05 * (atr ?? 0));
     const key = (l: LevelRef) => `${l.name}@${l.price.toFixed(4)}`;

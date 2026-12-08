@@ -36,3 +36,31 @@ export function marketSchedule(now=new Date()) {
  indexOptions:known?(idx?(early||earlyCloseOn(next)&&m>=1215?'CHECK CALENDAR':'OVERNIGHT'):idxDay?'REGULAR':'CLOSED'):'CHECK CALENDAR',
  equityOptions:known?option:'CHECK CALENDAR'};
 }
+
+/**
+ * Around-the-clock callout session: overnight (9 PM–4 AM, Dec 6 2026 onward),
+ * pre-market (4:00–9:30), regular (9:30–close) and after-hours (close–8 PM,
+ * 5 PM on early-close days). CLOSED on weekends, exchange holidays and the
+ * 8–9 PM pause. deadlineMinute = last minute a scalp may stay open.
+ */
+export type CalloutSessionKind='OVERNIGHT'|'PREMARKET'|'REGULAR'|'AFTER_HOURS'|'CLOSED';
+export type CalloutSession={kind:CalloutSessionKind;tradingDate:string;startDate:string;startMinute:number;endMinute:number;deadlineMinute:number};
+export function calloutSession(now=new Date()):CalloutSession {
+ const r=researchSession(now);
+ if(r.kind==='OVERNIGHT') return {...r,kind:'OVERNIGHT',deadlineMinute:235};
+ const {ymd,minutes:m}=etWallClock(now);
+ const closed:CalloutSession={kind:'CLOSED',tradingDate:ymd,startDate:ymd,startMinute:0,endMinute:0,deadlineMinute:0};
+ if(!(ymd>='2025-01-01'&&ymd<='2028-12-31')||!isEquityTradingDay(ymd)) return closed;
+ const close=regularCloseMinutes(ymd), postEnd=earlyCloseOn(ymd)?1020:1200;
+ const s=(kind:CalloutSessionKind,a:number,b:number,dl:number):CalloutSession=>({kind,tradingDate:ymd,startDate:ymd,startMinute:a,endMinute:b,deadlineMinute:dl});
+ if(m>=240&&m<570) return s('PREMARKET',240,570,565);
+ if(m>=570&&m<close) return s('REGULAR',570,close,close-5);
+ if(m>=close&&m<postEnd) return s('AFTER_HOURS',close,postEnd,postEnd-5);
+ return closed;
+}
+export function inCalloutSession(seconds:number,s:CalloutSession) {
+ if(s.kind==='CLOSED') return false;
+ if(s.kind==='OVERNIGHT') return inResearchSession(seconds,{kind:'OVERNIGHT',tradingDate:s.tradingDate,startDate:s.startDate,startMinute:1260,endMinute:240});
+ const {ymd,minutes:m}=etWallClock(new Date(seconds*1000));
+ return ymd===s.startDate&&m>=s.startMinute&&m<s.endMinute;
+}

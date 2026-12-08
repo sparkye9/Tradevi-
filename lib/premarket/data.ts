@@ -128,3 +128,25 @@ export async function headlines(symbol: string, count = 5): Promise<{ items: Hea
     return { items: [], error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+// ─── Overnight bars ─────────────────────────────────────────────────────────
+
+/**
+ * 1-minute bars from Tradier for the 9 PM–4 AM overnight session(s) in the
+ * last ~6 days (session_filter=all). Empty when there is no token, the
+ * account is not entitled, or Tradier carries no overnight prints.
+ */
+export async function overnightBars(symbol: string, endSec?: number): Promise<YFCandle[]> {
+  if (!getToken()) return [];
+  try {
+    const end = endSec ?? Math.floor(Date.now() / 1000);
+    const rows = await tradierTimesales(symbol, '1min', end - 6 * 86400, end);
+    const fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' });
+    return rows
+      .filter((r) => r.timestamp && r.open && r.high && r.low && r.close)
+      .map((r) => ({ time: r.timestamp! > 1e12 ? Math.floor(r.timestamp! / 1000) : r.timestamp!, open: r.open!, high: r.high!, low: r.low!, close: r.close!, volume: r.volume ?? 0 }))
+      .filter((b) => { const h = Number(fmt.format(new Date(b.time * 1000))); return h >= 21 || h < 4; });
+  } catch {
+    return [];
+  }
+}

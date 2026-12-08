@@ -17,7 +17,7 @@
  *
  * Paper only. Nothing here places or routes an order.
  */
-import type { CalloutConfig } from './config';
+import type { CalloutConfig, SessionKey, SessionWindow } from './config';
 import { atrK, emaLast, resampleMinutes, trendAt, type BarSignals, type DaySeries, type Dir, type EtBar } from './levels';
 
 export type Engine = 'scalp' | 'hold';
@@ -52,6 +52,8 @@ export interface Fill {
 export interface Callout {
   id: string;
   engine: Engine;
+  /** Trading session the callout belongs to (scalps run in every session). */
+  session: SessionKey;
   symbol: string;
   day: string;
   side: Side;
@@ -90,15 +92,16 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 const fmt = (x: number) => `$${x.toFixed(2)}`;
 const sideOf = (d: Dir): Side => (d === 'bull' ? 'long' : 'short');
 const dirOf = (s: Side): Dir => (s === 'long' ? 'bull' : 'bear');
-const minsLabel = (m: number) => {
+const minsLabel = (m0: number) => {
+  const m = ((m0 % 1440) + 1440) % 1440;
   const h = Math.floor(m / 60), mm = m % 60;
   return `${((h + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 };
 
-function newCallout(engine: Engine, symbol: string, day: string, side: Side, b: EtBar, reason: string, deadline: number, allocation: number, bias: Bias): Callout {
+function newCallout(engine: Engine, symbol: string, day: string, side: Side, b: EtBar, reason: string, deadline: number, allocation: number, bias: Bias, session: SessionKey = 'premarket'): Callout {
   return {
     id: `${engine}-${symbol}-${day}-${b.mins}-${side}`,
-    engine, symbol, day, side, status: 'SETUP', createdAt: b.time, createdMins: b.mins, reason, detectors: [],
+    engine, session, symbol, day, side, status: 'SETUP', createdAt: b.time, createdMins: b.mins, reason, detectors: [],
     entry: null, entryZone: null, stop: null, initialStop: null, targets: [], expiresMins: null, exitDeadlineMins: deadline,
     allocation, extendedAtPrepare: false, preparedAt: null, filledAt: null, closedAt: null, events: [], fills: [],
     mfePrice: null, maePrice: null, biasAtSetup: bias,
@@ -160,8 +163,11 @@ const reached = (side: Side, b: EtBar, px: number) => (side === 'long' ? b.high 
  * the gap for the retrace. Stop beyond the sweep. Target 1 = 1R (partial),
  * final target = nearest opposite liquidity paying ≥ minRR.
  */
-export function runScalp(symbol: string, series: DaySeries, cfg: CalloutConfig, bias: BiasFn): Callout[] {
-  const sc = cfg.scalp;
+export function runScalp(symbol: string, series: DaySeries, cfg: CalloutConfig, bias: BiasFn, window?: SessionWindow): Callout[] {
+  const sc = window
+    ? { ...cfg.scalp, scanStart: window.start, entryStart: window.entryStart, entryEnd: window.entryEnd, exitDeadline: window.exitDeadline }
+    : cfg.scalp;
+  const sessionKey: SessionKey = window?.key ?? 'premarket';
   const tt = cfg.risk.tradeThrough;
   const { bars, signals, levels } = series;
   const out: Callout[] = [];
@@ -271,7 +277,7 @@ export function runScalp(symbol: string, series: DaySeries, cfg: CalloutConfig, 
           } else if (partialTaken && ((s.structure && s.structure.direction === opp) || s.displacement === (side === 'long' ? 'bear' : 'bull') || s.exhaustion === (side === 'long' ? 'bear' : 'bull'))) {
             exitAll(c, b, b.close, 'market', 'EXIT REMAINING POSITION', `Momentum weakening (${s.structure?.direction === opp ? `${s.structure.type} against the trade` : s.exhaustion ? 'exhaustion wick' : 'opposite displacement'}).`);
           } else if (b.mins >= c.exitDeadlineMins || (b.time - c.filledAt!) / 60 >= sc.maxHoldMin) {
-            exitAll(c, b, b.close, 'market', 'TIME EXIT', b.mins >= c.exitDeadlineMins ? `Exit deadline ${minsLabel(c.exitDeadlineMins)} — scalps never ride into the open.` : `Max hold ${sc.maxHoldMin} min reached.`);
+            exitAll(c, b, b.close, 'market', 'TIME EXIT', b.mins >= c.exitDeadlineMins ? `Exit deadline ${minsLabel(c.exitDeadlineMins)} — scalps never ride into the next session.` : `Max hold ${sc.maxHoldMin} min reached.`);
           } else if (b.mins - lastEventMins >= 5) {
             const ok = s.vwap == null ? true : side === 'long' ? b.close >= s.vwap : b.close <= s.vwap;
             log(c, b, 'HOLD', b.close, ok ? `Structure remains ${side === 'long' ? 'bullish' : 'bearish'}; ${side === 'long' ? 'above' : 'below'} VWAP.` : `Holding, but price is ${side === 'long' ? 'under' : 'over'} VWAP — respect the stop.`);
@@ -293,7 +299,7 @@ export function runScalp(symbol: string, series: DaySeries, cfg: CalloutConfig, 
     if (against(side, bz)) continue;
     const c = newCallout('scalp', symbol, series.day, side, b,
       `Swept the ${s.sweep.level.name} (${fmt(s.sweep.level.price)}) and closed back ${side === 'long' ? 'above' : 'below'} it.`,
-      sc.exitDeadline, 1, bz);
+      sc.exitDeadline, 1, bz, sessionKey);
     c.detectors.push(`Liquidity sweep of the ${s.sweep.level.name}`);
     if (s.unusualVolume) c.detectors.push('Unusual volume on the sweep bar');
     log(c, b, 'SETUP DETECTED', b.close, `${c.reason} Watching for displacement${bz === 'unknown' ? '' : ` (ES/NQ ${bz})`}.`);

@@ -31,7 +31,7 @@ export async function GET(request: Request) {
   if (!configured()) return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
 
   const m = await loadMorning(DEFAULT_CONFIG, undefined, true);
-  const mornings = [m.result, ...m.history].filter((r) => r.mode === 'replay' || r.untilMins >= 11 * 60);
+  const mornings = [m.result, ...m.history].filter((r) => r.mode === 'replay');
   const rows = mornings.flatMap((r) => r.callouts
     .filter((c) => c.status !== 'SETUP' && c.status !== 'PREPARE' && c.status !== 'ACTIVE')
     .map((c) => ({
