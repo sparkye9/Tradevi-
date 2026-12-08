@@ -8,7 +8,7 @@ import { setupFromBars, type Bar, type Side } from '@/lib/focusedSetups';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=30;
-const symbols=['SPY','QQQ','NVDA','TSLA','AMD','AAPL'];
+const symbols=['SPY','QQQ','NVDA','TSLA','AMD','AAPL','IBIT','MARA','RIOT','CLSK'];
 type Row={timestamp:number;open:number;high:number;low:number;close:number;volume:number};
 export async function GET(request:Request){
   const limited=rateLimit(request,'focused-options',{capacity:8,perMinute:4});if(limited)return limited;
