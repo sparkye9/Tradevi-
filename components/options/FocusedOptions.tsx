@@ -6,7 +6,7 @@ import ChainViewer from '@/components/options/ChainViewer';
 import { ActivityMetrics, TapeMetrics } from '@/components/options/ActivityMetrics';
 import type { PlannedTrade, TradeStatus } from '@/lib/tradePlan';
 import type { ScanReport, ScanRow } from '@/app/api/options/callouts/route';
-import type { TradierContract } from '@/lib/tradier';
+import { cheapestCost, contractForBudget } from '@/lib/optionPicks';
 
 type Side = 'call' | 'put';
 
@@ -67,6 +67,7 @@ const KIND_LABEL: Record<PlannedTrade['kind'], string> = {
   before: 'Before institutions',
   with: 'With institutions',
   structure: 'Structure',
+  reversion: 'Mean reversion · 15m',
 };
 
 function nextStep(t: PlannedTrade): string {
@@ -85,13 +86,24 @@ function nextStep(t: PlannedTrade): string {
   }
 }
 
-function contractFor(row: ScanRow, side: Side, budget: number): TradierContract | null {
-  return row.contracts[side].find((c) => c.ask != null && c.ask * 100 <= budget) ?? null;
+const BUDGET_KEY = 'tradevi.optionBudget';
+const BUDGET_CHIPS = [10, 25, 50, 100, 250];
+
+function readBudget(): string {
+  try {
+    const v = window.localStorage.getItem(BUDGET_KEY);
+    if (v && Number(v) > 0) return v;
+  } catch {
+    /* storage blocked — use the default */
+  }
+  return '25';
 }
 
-function TradeCard({ row, t, budget, live }: { row: ScanRow; t: PlannedTrade; budget: number; live: boolean }) {
+function TradeCard({ row, t, budget, live, onBudget }: { row: ScanRow; t: PlannedTrade; budget: number; live: boolean; onBudget: (n: number) => void }) {
   const up = t.side === 'call';
-  const c = t.active ? contractFor(row, t.side, budget) : null;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const c = t.active ? contractForBudget(row.contracts[t.side], budget, today) : null;
+  const cheapest = cheapestCost(row.contracts[t.side]);
   const stale = live && t.active && !row.fresh;
   return (
     <article className="card space-y-4 min-w-0">
@@ -150,36 +162,40 @@ function TradeCard({ row, t, budget, live }: { row: ScanRow; t: PlannedTrade; bu
       </div>
 
       {t.active && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-sm">
           {c ? (
-            <>
-              <div>
-                <p className="label">Contract</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="col-span-2 sm:col-span-1">
+                <p className="label">Contract to buy</p>
                 <b>
                   {money(c.strike)} {c.type} · {c.expiration}
                 </b>
+                {c.expiration === today && <p className="text-[11px] text-amber-300">Expires today — fast decay</p>}
+              </div>
+              <div>
+                <p className="label">Cost for 1</p>
+                <b className="text-lg text-emerald-300 font-mono">{money(c.ask! * 100)}</b>
               </div>
               <div>
                 <p className="label">Bid / ask</p>
-                <b>
+                <b className="font-mono">
                   {money(c.bid!)} / {money(c.ask!)}
                 </b>
               </div>
               <div>
-                <p className="label">Max premium risk*</p>
-                <b>{money(c.ask! * 100)}</b>
-              </div>
-              <div>
                 <p className="label">Delta</p>
-                <b>{c.delta?.toFixed(2)}</b>
+                <b className="font-mono">{c.delta?.toFixed(2)}</b>
               </div>
-            </>
-          ) : (
-            <p className="col-span-full text-xs text-gray-400">
-              {row.contracts[t.side].length
-                ? `No liquid contract within your ${money(budget)} budget — cheapest ask is ${money(Math.min(...row.contracts[t.side].map((x) => x.ask!)) * 100)}. The stock levels above still apply.`
-                : 'No liquid contract (delta 0.30–0.70, tight spread, volume and open interest) found. The stock levels above still apply.'}
+            </div>
+          ) : cheapest != null ? (
+            <p className="text-xs text-gray-300">
+              No liquid {t.side} under {money(budget)} on {row.symbol} right now. Cheapest is {money(cheapest)}.{' '}
+              <button className="underline text-emerald-300" onClick={() => onBudget(Math.ceil(cheapest))}>
+                Use {money(Math.ceil(cheapest))}
+              </button>
             </p>
+          ) : (
+            <p className="text-xs text-gray-400">No liquid contract found on this side right now — the stock levels above still apply.</p>
           )}
         </div>
       )}
@@ -224,13 +240,21 @@ function TradeCard({ row, t, budget, live }: { row: ScanRow; t: PlannedTrade; bu
 }
 
 export default function FocusedOptions({ side, power = false }: { side: Side; power?: boolean }) {
-  const [budget, setBudget] = useState('250');
+  const [budget, setBudgetRaw] = useState('25');
+  useEffect(() => setBudgetRaw(readBudget()), []);
+  const setBudget = useCallback((v: string) => {
+    setBudgetRaw(v);
+    try {
+      if (Number(v) > 0) window.localStorage.setItem(BUDGET_KEY, v);
+    } catch {
+      /* storage blocked */
+    }
+  }, []);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [auto, setAuto] = useState(true);
   const [now, setNow] = useState(0);
-  const [showClosed, setShowClosed] = useState(true);
 
   const load = useCallback(async (force = false) => {
     setLoading(true);
@@ -260,15 +284,20 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
   const live = report?.status === 'LIVE';
   const expired = live && !!report && now - Date.parse(report.asOf) > 90_000;
   const budgetN = Math.max(1, Number(budget) || 0);
+  const onBudget = (n: number) => setBudget(String(n));
   // Power Hour panel: power-window trades once 14:38 ET arrives; before that, the regular session's.
   const powerOpen = power && (!live || etMinuteNow() >= 878);
   const pick = (r: ScanRow) => (powerOpen && r.powerTrades.length ? r.powerTrades : r.trades);
   const all = (report?.rows ?? []).flatMap((r) => pick(r).filter((t) => t.side === side).map((t) => ({ row: r, t })));
-  const active = expired ? [] : all.filter(({ t }) => t.active);
-  const closed = all.filter(({ t }) => !t.active).sort((a, b) => Date.parse(b.t.createdAt) - Date.parse(a.t.createdAt));
-  const results = closed.filter(({ t }) => t.resultR != null);
-  const wins = results.filter(({ t }) => (t.resultR ?? 0) > 0).length;
-  const netR = results.reduce((s, { t }) => s + (t.resultR ?? 0), 0);
+  // Only live opportunities: waiting for entry first (you can still get in at
+  // the planned price), then ones that fit the budget, then newest.
+  const rank = (st: TradeStatus) => (st === 'SETUP' ? 0 : st === 'ENTERED' ? 1 : 2);
+  const active = (expired || !live ? [] : all.filter(({ t }) => t.active)).sort(
+    (a, b) =>
+      rank(a.t.status) - rank(b.t.status) ||
+      Number(!contractForBudget(a.row.contracts[side], budgetN)) - Number(!contractForBudget(b.row.contracts[side], budgetN)) ||
+      Date.parse(b.t.createdAt) - Date.parse(a.t.createdAt),
+  );
   const waiting = (report?.rows ?? []).filter((r) => !pick(r).some((t) => t.side === side && t.active));
 
   return (
@@ -283,20 +312,36 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
 
       <div className="card flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="label">One-contract premium budget ($)</p>
-          <input aria-label="One-contract premium budget" type="number" className="input w-32 mt-1" min="1" max="100000" value={budget} onChange={(e) => setBudget(e.target.value)} />
+          <p className="label">Max I&apos;ll pay for 1 contract</p>
+          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+            {BUDGET_CHIPS.map((n) => (
+              <button
+                key={n}
+                onClick={() => onBudget(n)}
+                className={
+                  'px-3 py-1.5 rounded-full text-xs font-semibold border ' +
+                  (budgetN === n ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'border-tv-border text-gray-300 hover:text-white')
+                }
+              >
+                ${n}
+              </button>
+            ))}
+            <span className="text-gray-500 text-sm ml-1">$</span>
+            <input
+              aria-label="Max premium for one contract"
+              type="text"
+              inputMode="decimal"
+              className="input w-20"
+              value={budget}
+              onChange={(e) => setBudget(e.target.value.replace(/[^0-9.]/g, ''))}
+            />
+          </div>
         </div>
         <div>
           <p className="label">Scan</p>
-          <p className="font-semibold">{loading && !report ? 'Scanning…' : error ? 'Unavailable' : expired ? 'STALE' : report?.status ?? 'Waiting'}</p>
+          <p className="font-semibold">{loading && !report ? 'Scanning…' : error ? 'Unavailable' : expired ? 'STALE' : live ? 'LIVE' : report ? 'MARKET CLOSED' : 'Waiting'}</p>
           <p className="text-xs text-gray-400">
-            {report ? `${et(report.asOf)} ET · ${active.length} active · ${closed.length} closed today` : '—'}
-          </p>
-        </div>
-        <div>
-          <p className="label">Today ({side}s)</p>
-          <p className="font-semibold font-mono">
-            {results.length ? `${wins}/${results.length} green · ${netR >= 0 ? '+' : ''}${netR.toFixed(1)}R` : '—'}
+            {report ? `${et(report.asOf)} ET · ${active.length} opportunit${active.length === 1 ? 'y' : 'ies'}` : '—'}
           </p>
         </div>
         <label className="flex items-center gap-2 text-xs text-gray-400">
@@ -308,7 +353,12 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       </div>
 
       {error && <p role="alert" className="card text-rose-300">{error}</p>}
-      {report?.status === 'RECAP' && <p className="card text-sm text-amber-200 border-amber-500/30">{report.message}</p>}
+      {report?.status === 'RECAP' && (
+        <div className="card">
+          <h2 className="text-xl font-bold">MARKET CLOSED</h2>
+          <p className="text-sm text-gray-400 mt-1">{report.sessionLabel}. New {side} opportunities appear here once the market opens at 9:30 AM ET and the first setups form.</p>
+        </div>
+      )}
       {report?.status === 'UNAVAILABLE' && <p className="card text-sm text-rose-300">{report.message}</p>}
       {power && live && !powerOpen && (
         <p className="text-xs text-gray-400">Power Hour entries start at 2:38 PM ET. Until then this panel shows the regular session&apos;s plans.</p>
@@ -316,32 +366,17 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
 
       {live && !expired && active.length === 0 && (
         <div className="card">
-          <h2 className="text-xl font-bold">NO ACTIVE {side === 'call' ? 'CALL' : 'PUT'} SETUP</h2>
-          <p className="text-sm text-gray-400 mt-1">Nothing is waiting for entry or open right now. New setups appear as soon as a completed minute qualifies. Today&apos;s closed trades are below.</p>
+          <h2 className="text-xl font-bold">NO {side === 'call' ? 'CALL' : 'PUT'} OPPORTUNITY RIGHT NOW</h2>
+          <p className="text-sm text-gray-400 mt-1">Scanning every 30 seconds. A setup shows up here the minute one forms, with the entry, stop, targets and a contract that fits your budget.</p>
         </div>
       )}
       {expired && <div className="card text-sm text-amber-300">Scan is more than 90 seconds old — refresh before acting.</div>}
 
       <div className="grid gap-4 lg:grid-cols-2">
         {active.map(({ row, t }) => (
-          <TradeCard key={row.symbol + t.id} row={row} t={t} budget={budgetN} live={live} />
+          <TradeCard key={row.symbol + t.id} row={row} t={t} budget={budgetN} live={live} onBudget={onBudget} />
         ))}
       </div>
-
-      {closed.length > 0 && (
-        <section className="space-y-3">
-          <button className="text-sm font-semibold text-gray-300" onClick={() => setShowClosed((v) => !v)}>
-            {showClosed ? '▼' : '▶'} {report?.status === 'RECAP' ? `${report.sessionDate} session` : 'Earlier today'} · {closed.length} {side} plan{closed.length === 1 ? '' : 's'} with entries and exits
-          </button>
-          {showClosed && (
-            <div className="grid gap-4 lg:grid-cols-2">
-              {closed.map(({ row, t }) => (
-                <TradeCard key={row.symbol + t.id} row={row} t={t} budget={budgetN} live={live} />
-              ))}
-            </div>
-          )}
-        </section>
-      )}
 
       {!power && (
         <>
@@ -367,9 +402,12 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
             <b>Structure:</b> opening-range breakout, VWAP {side === 'call' ? 'reclaim' : 'rejection'}, liquidity sweep and reclaim — entry on the retest.
           </p>
           <p>
+            <b>Mean reversion · 15-minute candles:</b> a completed 15-minute candle that stretches more than 2 standard deviations {side === 'call' ? 'below' : 'above'} session VWAP and closes back in the {side === 'call' ? 'upper' : 'lower'} half of its range. Entry is a stop order just beyond the candle&apos;s {side === 'call' ? 'high' : 'low'}, stop beyond its wick, final target VWAP (or 2R if closer).
+          </p>
+          <p>
             <b>Exits:</b> stop at the setup&apos;s invalidation; half at 1R with the stop moved to breakeven; the rest at 2R; anything open is closed at the time exit. A setup that runs to 1R without an entry is marked missed — never chased.
           </p>
-          <p className="text-xs text-gray-400">Rules are research, not win-rate estimates. Results above are rule-based paper outcomes from completed 1-minute bars, not broker fills.</p>
+          <p className="text-xs text-gray-400">Rules are research, not win-rate estimates. Levels come from completed 1-minute bars; your broker fill will differ.</p>
         </div>
       </details>
 

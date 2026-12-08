@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet, type TradierContract } from '@/lib/tradier';
 import { rateLimit } from '@/lib/rateLimit';
 import { equitySession, regularCloseMinutes } from '@/lib/marketData/session';
+import { pickContracts } from '@/lib/optionPicks';
 import { planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
 
 export const runtime = 'nodejs';
@@ -29,7 +30,7 @@ export interface ScanRow {
   activity: ActivitySummary | null;
   trades: PlannedTrade[];
   powerTrades: PlannedTrade[];
-  /** Liquid contracts for sides with an active trade, best first. Budget is applied by the page. */
+  /** Liquid contracts (delta 0.08–0.70) for sides with an active trade, highest delta first. Budget is applied by the page. */
   contracts: { call: TradierContract[]; put: TradierContract[] };
 }
 
@@ -47,27 +48,6 @@ export interface ScanReport {
 let cache: { ts: number; report: ScanReport } | null = null;
 let inflight: Promise<ScanReport> | null = null;
 
-function pickContracts(all: TradierContract[], side: 'call' | 'put', today: string): TradierContract[] {
-  return all
-    .filter(
-      (c) =>
-        c.type === side &&
-        c.bid != null &&
-        c.ask != null &&
-        c.bid > 0 &&
-        c.ask >= c.bid &&
-        c.ask >= 0.05 &&
-        c.ask - c.bid <= Math.max(0.05, c.ask * 0.15) &&
-        c.delta != null &&
-        Math.abs(c.delta) >= 0.3 &&
-        Math.abs(c.delta) <= 0.7 &&
-        (c.volume ?? 0) >= 50 &&
-        (c.openInterest ?? 0) >= 100 &&
-        c.expiration > today,
-    )
-    .sort((a, b) => Math.abs(Math.abs(a.delta!) - 0.5) - Math.abs(Math.abs(b.delta!) - 0.5) || a.ask! - a.bid! - (b.ask! - b.bid!))
-    .slice(0, 6);
-}
 
 async function scan(now: Date): Promise<ScanReport> {
   const token = getToken();
@@ -144,11 +124,11 @@ async function scan(now: Date): Promise<ScanReport> {
 
         const activeSides = live && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => t.active).map((t) => t.side)) : new Set<string>();
         if (activeSides.size) {
-          const chain = await fetchTradierOptions(symbol, { minDelta: 0.3, maxDelta: 0.7, pennyMode: true });
+          const chain = await fetchTradierOptions(symbol, { minDelta: 0.08, maxDelta: 0.7, pennyMode: true });
           if (!chain.sourceError) {
             row.activity = chain.activity ?? null;
-            if (activeSides.has('call')) row.contracts.call = pickContracts(chain.contracts, 'call', date);
-            if (activeSides.has('put')) row.contracts.put = pickContracts(chain.contracts, 'put', date);
+            if (activeSides.has('call')) row.contracts.call = pickContracts(chain.contracts, 'call', date, closeMin - s.minutesEt);
+            if (activeSides.has('put')) row.contracts.put = pickContracts(chain.contracts, 'put', date, closeMin - s.minutesEt);
           }
         }
       } catch (e) {

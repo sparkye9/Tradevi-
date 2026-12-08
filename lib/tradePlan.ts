@@ -18,6 +18,11 @@
  *    1-minute volume) through the recent range, entered on the retest.
  *  - structure: opening-range breakout, VWAP reclaim / rejection, liquidity
  *    sweep and reclaim (same rules as lib/focusedSetups.ts), entered on retest.
+ *  - reversion: mean reversion on completed 15-minute candles. A candle that
+ *    stretches beyond 2 standard deviations from session VWAP and closes back
+ *    off the extreme sets up a move back toward VWAP. Entry is a stop order
+ *    beyond the candle (confirmation), the stop is beyond its wick, and the
+ *    final target never goes past VWAP.
  *
  * Volume is compared with earlier bars of the same session — there is no
  * participant identity, block-print or dark-pool data. The engine labels what
@@ -26,7 +31,7 @@
 
 export type PlanBar = { time: number; open: number; high: number; low: number; close: number; volume: number };
 export type PlanSide = 'call' | 'put';
-export type PlanKind = 'before' | 'with' | 'structure';
+export type PlanKind = 'before' | 'with' | 'structure' | 'reversion';
 export type EntryType = 'retest' | 'breakout';
 
 export type TradeStatus =
@@ -123,6 +128,92 @@ interface Candidate {
   stop: number;
   reasons: string[];
   volumeX: number | null;
+  /** Overrides the 2R final target (mean reversion caps it at VWAP). */
+  target2?: number;
+}
+
+/** Minutes in one mean-reversion candle. */
+export const MR_CANDLE_MIN = 15;
+/** Band width in standard deviations around session VWAP. */
+export const MR_BAND_SD = 2;
+
+/**
+ * Mean reversion on 15-minute candles. Only evaluated on the 1-minute bar
+ * that completes a 15-minute candle (9:44, 9:59, …), using that candle and
+ * the VWAP / σ known at its close. Needs 3 completed candles (9:30–10:15)
+ * so the bands mean something.
+ */
+function detectReversion(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], sds: number[], medVol: number): Candidate | null {
+  const end = etMinute(bars[i].time) + 1 - OPEN_MIN; // minutes since the open at this bar's close
+  if (end < MR_CANDLE_MIN * 3 || end % MR_CANDLE_MIN !== 0) return null;
+  const startMin = OPEN_MIN + end - MR_CANDLE_MIN;
+  const candle: PlanBar[] = [];
+  for (let k = i; k >= 0 && etMinute(bars[k].time) >= startMin; k--) candle.unshift(bars[k]);
+  if (candle.length < 10) return null; // too many missing minutes to trust the candle
+  const open = candle[0].open;
+  const close = candle[candle.length - 1].close;
+  const high = Math.max(...candle.map((b) => b.high));
+  const low = Math.min(...candle.map((b) => b.low));
+  const range = high - low;
+  const vwap = vwaps[i];
+  const sd = sds[i];
+  if (!(range > 0) || !(sd > 0)) return null;
+  const up = side === 'call';
+  const lowerBand = vwap - MR_BAND_SD * sd;
+  const upperBand = vwap + MR_BAND_SD * sd;
+  const tick = 0.01;
+  const candleVol = candle.reduce((t, b) => t + b.volume, 0) / candle.length;
+  const volumeX = medVol > 0 ? candleVol / medVol : null;
+  const stretch = (x: number) => Math.abs(x - vwap) / sd;
+
+  if (up) {
+    const rejected = close - low >= range * 0.5 && close < vwap;
+    if (low > lowerBand || !rejected) return null;
+    const entry = high + tick;
+    const stop = low - tick;
+    const risk = entry - stop;
+    if (vwap - entry < risk * 1.2) return null; // not enough room back to VWAP
+    return {
+      strategy: 'Mean reversion · 15m oversold',
+      kind: 'reversion',
+      entryType: 'breakout',
+      entry,
+      stop,
+      target2: Math.min(entry + 2 * risk, vwap),
+      volumeX,
+      reasons: [
+        `15-minute candle ${et15(startMin)} dropped to ${stretch(low).toFixed(1)}σ below session VWAP (band ${lowerBand.toFixed(2)})`,
+        `Closed in the upper half of its range — sellers were absorbed at the extreme`,
+        `Entry only if price breaks the candle high (${entry.toFixed(2)}); final target is VWAP ${vwap.toFixed(2)} or 2R, whichever is closer`,
+      ],
+    };
+  }
+  const rejected = high - close >= range * 0.5 && close > vwap;
+  if (high < upperBand || !rejected) return null;
+  const entry = low - tick;
+  const stop = high + tick;
+  const risk = stop - entry;
+  if (entry - vwap < risk * 1.2) return null;
+  return {
+    strategy: 'Mean reversion · 15m overbought',
+    kind: 'reversion',
+    entryType: 'breakout',
+    entry,
+    stop,
+    target2: Math.max(entry - 2 * risk, vwap),
+    volumeX,
+    reasons: [
+      `15-minute candle ${et15(startMin)} pushed to ${stretch(high).toFixed(1)}σ above session VWAP (band ${upperBand.toFixed(2)})`,
+      `Closed in the lower half of its range — buyers were absorbed at the extreme`,
+      `Entry only if price breaks the candle low (${entry.toFixed(2)}); final target is VWAP ${vwap.toFixed(2)} or 2R, whichever is closer`,
+    ],
+  };
+}
+
+function et15(startMin: number): string {
+  const h = Math.floor(startMin / 60);
+  const m = startMin % 60;
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')}`;
 }
 
 /** Detect a setup on bar i using bars[0..i] only. */
@@ -245,14 +336,20 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
   const maxWait = opts.maxBarsToEntry ?? 20;
   const lastEntryMinute = opts.exitMinute - 10;
 
-  // Cumulative VWAP up to and including each bar.
+  // Cumulative VWAP and volume-weighted standard deviation up to and including each bar.
   const vwaps: number[] = [];
+  const sds: number[] = [];
   let pv = 0;
+  let pv2 = 0;
   let vol = 0;
   for (const b of bars) {
-    pv += ((b.high + b.low + b.close) / 3) * b.volume;
+    const tp = (b.high + b.low + b.close) / 3;
+    pv += tp * b.volume;
+    pv2 += tp * tp * b.volume;
     vol += b.volume;
-    vwaps.push(vol > 0 ? pv / vol : b.close);
+    const v = vol > 0 ? pv / vol : b.close;
+    vwaps.push(v);
+    sds.push(vol > 0 ? Math.sqrt(Math.max(0, pv2 / vol - v * v)) : 0);
   }
 
   const trades: PlannedTrade[] = [];
@@ -348,7 +445,8 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
     if (opts.earliestSetupMinute !== undefined && minute < opts.earliestSetupMinute) continue;
 
     const medVol = median(bars.slice(5, i).map((x) => x.volume));
-    const c = detect(bars, i, side, vwaps, medVol);
+    const mr = detectReversion(bars, i, side, vwaps, sds, medVol);
+    const c = mr && (cooldownUntil.get(mr.strategy) ?? -1) <= i ? mr : detect(bars, i, side, vwaps, medVol);
     if (!c || (cooldownUntil.get(c.strategy) ?? -1) > i) continue;
     const entry = ROUND(c.entry);
     const stop = ROUND(c.stop);
@@ -364,7 +462,7 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
       entry,
       stop,
       target1: ROUND(entry + sign * risk),
-      target2: ROUND(entry + sign * 2 * risk),
+      target2: ROUND(c.target2 ?? entry + sign * 2 * risk),
       exitBy: hhmm(opts.exitMinute) + ' ET',
       reasons: c.reasons,
       footprint: {
