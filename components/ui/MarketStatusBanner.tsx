@@ -1,37 +1,19 @@
 'use client';
-import { useState } from 'react';
-import { Moon } from 'lucide-react';
-import { useMarketClock } from '@/hooks/useMarketClock';
+import { useEffect,useState } from 'react';
+import { marketSchedule } from '@/lib/overnightSession';
 
-/** Tells students up front why numbers look stale or empty outside market hours. */
-export default function MarketStatusBanner() {
-  const clock = useMarketClock(60_000);
-  const [dismissed, setDismissed] = useState(false);
-  if (!clock || clock.cashOpen || dismissed) return null;
-
-  const why = clock.holidayName
-    ? `Today is a market holiday (${clock.holidayName}).`
-    : clock.session === 'Weekend'
-    ? "It's the weekend."
-    : "It's outside regular trading hours.";
-
-  return (
-    <div className="bg-tv-blue/10 border-b border-tv-blue/20 px-4 py-2">
-      <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-        <p className="text-xs text-gray-300 flex items-start gap-2">
-          <Moon size={14} className="text-tv-blue shrink-0 mt-0.5" />
-          <span>
-            <span className="font-semibold text-white">The US stock market is closed.</span> {why} Prices and scans
-            show the last session, and some panels may be empty. Regular hours: weekdays 9:30 AM–4:00 PM ET.
-          </span>
-        </p>
-        <button
-          onClick={() => setDismissed(true)}
-          className="text-gray-400 hover:text-white text-xs font-medium whitespace-nowrap"
-        >
-          OK ×
-        </button>
-      </div>
-    </div>
-  );
+export default function MarketStatusBanner(){
+ const [now,setNow]=useState<Date|null>(null);
+ useEffect(()=>{setNow(new Date());const timer=setInterval(()=>setNow(new Date()),15000);return()=>clearInterval(timer)},[]);
+ if(!now)return null;
+ const s=marketSchedule(now);
+ return <div className="bg-tv-blue/10 border-b border-tv-blue/20 px-4 py-2 space-y-1">
+ <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
+ <b>US market · 23/5</b>
+ {[
+ ['Nasdaq / Arca equities',s.equity],['Robinhood stocks',s.robinhoodStock],['XSP / SPX / VIX / RUT options',s.indexOptions],['Eligible equity options',s.equityOptions]
+ ].map(([label,status])=><span key={label} className="text-gray-300">{label}: <b className={status==='CLOSED'||status==='DAILY PAUSE'||status.startsWith('CHECK')?'text-amber-300':'text-emerald-400'}>{status}</b></span>)}
+ </div>
+ <p className="text-[11px] text-gray-400">Scheduled hours ET, not live venue or broker status. Overnight equities 9 PM–4 AM; premarket 4–9:30 AM; regular 9:30 AM–4 PM. Quote coverage and instrument eligibility must be verified separately.</p>
+ </div>
 }
