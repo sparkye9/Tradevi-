@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import MarketWatch from '@/components/options/MarketWatch';
 import { TapeMetrics } from '@/components/options/ActivityMetrics';
 import type { TapeActivity } from '@/lib/activity';
 
@@ -22,10 +23,10 @@ const et=(date:string)=>new Date(date).toLocaleString('en-US',{timeZone:'America
 function CalloutCard({c,budget,riskPct}:{c:Callout;budget:number;riskPct:number}){
   const distance=Math.abs(c.entry-c.stop);
   const shares=Math.min(Math.floor(budget/c.entry),distance>0?Math.floor((budget*riskPct/100)/distance):0);
-  const affordable=shares>0;
+  const affordable=shares>0&&c.direction==='LONG';
   return <article className="rounded-xl border border-tv-border p-4 space-y-3 bg-white/[0.02]">
     <div className="flex gap-2 items-start justify-between flex-wrap">
-      <div><h3 className="text-lg font-bold">{c.symbol} <span className={c.direction==='LONG'?'text-emerald-400':'text-rose-400'}>{c.direction}</span></h3><p className="text-xs text-gray-400">{c.kind==='QUICK_SCALP'?'Quick scalp · exit before open':'Small starter · conditional hold into open'}</p></div>
+      <div><h3 className="text-lg font-bold">{c.symbol} <span className={c.direction==='LONG'?'text-emerald-400':'text-rose-400'}>{c.direction}</span></h3><p className="text-xs text-gray-400">{c.kind==='QUICK_SCALP'?'Quick scalp · review by session deadline':'Small starter · conditional hold into open'}</p></div>
       <span className="rounded-lg border border-amber-500/30 text-amber-300 px-2 py-1 text-xs">{c.status} · {c.dataState==='fresh'?'FRESH QUOTE':'DELAYED DATA'}</span>
     </div>
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
@@ -41,7 +42,7 @@ function CalloutCard({c,budget,riskPct}:{c:Callout;budget:number;riskPct:number}
     <div className="rounded-lg bg-black/25 p-3 text-xs text-gray-300 space-y-1">
       <p className="font-semibold">Why TradeV flagged this setup</p>
       <ul className="list-disc pl-4 space-y-1">{c.rationale.map(r=><li key={r}>{r}</li>)}</ul>
-      <p className="pt-2 text-gray-400">Hypothetical account sizing (shares, not options): {affordable?shares+' share(s)':'Not affordable within the cash and risk limits.'} No short-sale margin assumptions included.</p>
+      <p className="pt-2 text-gray-400">Hypothetical account sizing (shares, not options): {affordable?shares+' share(s)':'No long-stock sizing available within cash/risk limits; short setups are directional research only.'} No short-sale margin assumptions included.</p>
     </div>
     <details className="rounded-xl border border-tv-border p-3"><summary className="text-sm font-semibold cursor-pointer">Unusual tape activity</summary><div className="mt-3"><TapeMetrics tape={c.tape??null}/></div></details>
     <p className="text-xs text-amber-300">PREPARE is not a confirmed entry. Verify current bid/ask, market hours and broker eligibility.</p>
@@ -74,9 +75,9 @@ export default function PremarketSniperPage(){
     <header className="space-y-2">
       <p className="text-xs uppercase tracking-widest text-tv-amber">TradeV · Market preparation</p>
       <h1 className="text-2xl font-bold">Pre-Market Sniper</h1>
-      <p className="text-gray-400">Find early quick scalp setups and conditional small entries that may continue through the 9:30 AM ET opening bell. Freshness-gated market data; manual orders only.</p>
+      <p className="text-gray-400">Scan overnight equities from 9 PM–4 AM and premarket from 4–9:25 AM ET, including your 9 PM–6 AM research window. Freshness-gated market data; manual orders only.</p>
       <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm text-amber-200">
-        MANUAL TRADE CALLOUTS — Tradier production feed. PREPARE requires a recent quote and aligned setup; confirm entry and spread manually.
+        MANUAL TRADE CALLOUTS — Tradier production requested; overnight quote and bar coverage must be confirmed. PREPARE requires a recent quote and aligned setup; confirm entry and spread manually.
       </div>
     </header>
 
@@ -89,7 +90,7 @@ export default function PremarketSniperPage(){
     </div>
 
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      {[['Candidates',String(report?.callouts.length??0)],['Quick scalps',String(report?.callouts.filter(c=>c.kind==='QUICK_SCALP').length??0)],['Hold into open',String(report?.callouts.filter(c=>c.kind==='HOLD_INTO_OPEN').length??0)],['Mode','Manual callouts']].map(([label,value])=>
+      {[['Candidates',String(report?.callouts.length??0)],['Quick scalps',String(report?.callouts.filter(c=>c.kind==='QUICK_SCALP').length??0)],['Hold into open',String(report?.callouts.filter(c=>c.kind==='HOLD_INTO_OPEN').length??0)],['Session',report?.session??'Loading']].map(([label,value])=>
         <div key={label} className="rounded-xl border border-tv-border p-3"><p className="text-xs text-gray-400">{label}</p><p className="text-lg font-bold">{value}</p></div>)}
     </div>
 
@@ -107,10 +108,11 @@ export default function PremarketSniperPage(){
     </div>
 
     {error&&<div role="alert" className="rounded-xl border border-rose-500/40 p-4 text-rose-300">{error}</div>}
-    {report?.session==='CLOSED'&&<div className="rounded-xl border border-tv-border p-4 text-gray-400">Equity morning research window is closed (04:00–10:00 ET). No previous-session callouts are shown as active.</div>}
-    {report&&!visible.length&&report.session!=='CLOSED'&&<div className="rounded-xl border border-tv-border p-5 space-y-2"><h2 className="font-semibold">No qualifying observations right now</h2><p className="text-sm text-gray-400">No qualifying fresh setup. See each ticker's feed and setup status below. This is an intentional no-trade state — no synthetic prices or invented opportunities.</p></div>}
+    {report?.session==='CLOSED'&&<div className="rounded-xl border border-tv-border p-4 text-gray-400">Research windows are 9 PM–4 AM overnight and 4–9:25 AM premarket on eligible trading dates. No previous-session callouts are shown as active.</div>}
+    {report&&!visible.length&&report.session!=='CLOSED'&&<div className="rounded-xl border border-tv-border p-5 space-y-2"><h2 className="font-semibold">No qualifying observations right now</h2><p className="text-sm text-gray-400">No qualifying fresh setup or the data provider lacks timely session quotes/bars. See each ticker's feed and setup status below. This is an intentional no-trade state — no synthetic prices or invented opportunities.</p></div>}
     <div className="grid gap-4 lg:grid-cols-2">{visible.map(c=><CalloutCard key={c.id} c={c} budget={budget} riskPct={riskPct}/>)}</div>
-    <details className="rounded-xl border border-tv-border p-3"><summary className="cursor-pointer text-sm font-semibold">Market scan diagnostics</summary><div className="mt-3">
+    <MarketWatch />
+    <details open className="rounded-xl border border-tv-border p-3"><summary className="cursor-pointer text-sm font-semibold">Market scan diagnostics</summary><div className="mt-3">
     {report?.market&&<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{report.market.map(m=><div key={m.symbol} className="rounded-xl border border-tv-border p-3"><div className="flex justify-between"><b>{m.symbol}</b><span>{m.status}</span></div><p>{m.price===null?'No quote':money(m.price)} · {m.fresh?'Recent trade':'Unavailable / stale'}</p><p className="text-xs text-gray-400">{m.reason}</p></div>)}</div>}
     </div></details>
     {report?.errors&&report.errors.length>0&&<div className="rounded-xl border border-tv-border p-3 text-xs text-amber-300">Feed issues: {report.errors.map(e=>e.symbol+': '+e.error).join(' · ')}</div>}
