@@ -10,6 +10,7 @@ import {
   type FreshnessLimits,
   type QuoteInput,
 } from '../lib/marketData/freshness';
+import { researchSession, inResearchSession, marketSchedule } from '../lib/overnightSession';
 import { equitySession, previousTradingDay, tradingDaysBetween } from '../lib/marketData/session';
 import { CURATED_TICKERS, CURATED_UNIVERSE, isInactive, partitionUniverse } from '../lib/securities/registry';
 import { exchangeFromTradier, exchangeFromYahoo, tradingViewSymbol } from '../lib/securities/exchanges';
@@ -64,6 +65,27 @@ check('session: trading days Wed→Fri over Thanksgiving = 1', tradingDaysBetwee
 {
   const s = equitySession(Z('2026-10-15T12:00:00Z'));
   check('session: pre-market last completed session is yesterday', s.lastCompletedSession === '2026-10-14');
+}
+
+// ─── Overnight research boundaries ───────────────────────────────────────────
+{
+ const session = (iso:string)=>researchSession(Z(iso));
+ const night=session('2026-12-08T05:22:00Z');
+ check('overnight research active at 12:22 AM ET',night.kind==='OVERNIGHT');
+ check('overnight request starts on previous ET date',night.startDate==='2026-12-07'&&night.tradingDate==='2026-12-08');
+ check('previous evening completed bar belongs to same overnight session',inResearchSession(Z('2026-12-08T02:10:00Z').getTime()/1000,night));
+ check('previous regular bar not admitted to overnight session',!inResearchSession(Z('2026-12-07T20:59:00Z').getTime()/1000,night));
+ check('before launch is closed',session('2026-11-30T02:00:00Z').kind==='CLOSED');
+ check('Sunday 9 PM launches overnight',session('2026-12-07T02:00:00Z').kind==='OVERNIGHT');
+ check('4 AM switches to premarket',session('2026-12-08T09:00:00Z').kind==='PREMARKET');
+ check('6 AM remains covered',session('2026-12-08T11:00:00Z').kind==='PREMARKET');
+ check('9:25 AM research cutoff',session('2026-12-08T14:25:00Z').kind==='CLOSED');
+ check('Friday 9 PM closed',session('2026-12-12T02:00:00Z').kind==='CLOSED');
+ check('Christmas eve overnight closed',session('2026-12-25T02:00:00Z').kind==='CLOSED');
+ check('DST overnight correct',session('2027-03-15T01:00:00Z').kind==='OVERNIGHT');
+ const m=marketSchedule(Z('2026-12-08T05:22:00Z'));
+ check('overnight banner distinguishes equity and index options',m.equity==='OVERNIGHT'&&m.indexOptions==='OVERNIGHT'&&m.equityOptions==='CLOSED');
+ check('Monday 8 PM exchange pause and broker overnight',marketSchedule(Z('2026-12-08T01:00:00Z')).equity==='DAILY PAUSE'&&marketSchedule(Z('2026-12-08T01:00:00Z')).robinhoodStock==='OVERNIGHT');
 }
 
 // ─── Registry and exchanges ────────────────────────────────────────────────
