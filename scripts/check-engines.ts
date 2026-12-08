@@ -56,6 +56,9 @@ function quote(partial: Partial<FinvizQuote>): FinvizQuote {
     groupStrength: null,
     price: 10,
     lastUpdated: '',
+    // A fresh, tradeable quote: these checks are about the volume / SMA logic.
+    // Freshness gating has its own checks in scripts/check-quote-gate.ts.
+    gate: { state: 'delayed', tradeable: true, detail: 'test', ageSec: 5, exchange: 'NASDAQ', tvSymbol: 'NASDAQ:TEST' },
     ...partial,
   };
 }
@@ -110,6 +113,10 @@ const look = stockQuality(
   1.5,
 );
 check('volume + SMA up + green is LOOK long', look.label === 'LOOK' && look.side === 'long');
+check(
+  'same tape on an unchecked quote is NO TRADE',
+  stockQuality(quote({ rvol: 3.2, sma50rel: 'above', sma200rel: 'above', changePercent: 1.4, unusualVolume: true, gate: undefined }), 1.5).label === 'NO_TRADE',
+);
 check('LOOK long is SMA-aligned for swing', smaTrendAligned(quote({ sma50rel: 'above', sma200rel: 'above' })));
 check('LOOK with RVOL 3 is intraday tape', intradayTape(quote({ rvol: 3.2 }), 1.5));
 

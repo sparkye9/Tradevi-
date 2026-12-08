@@ -199,18 +199,20 @@ export async function fetchFinvizPublicScreener(
       const perf = parsePct(row[iPerfWeek]);
       if (perf !== null) groupStrength = perf >= 1 ? 'strong' : perf <= -1 ? 'weak' : 'neutral';
     }
-    let newHighDay = false;
+    // Distance from the 52-week high — not an intraday new-high signal.
+    let near52wHigh = false;
     if (i52wHigh >= 0) {
-      const val = row[i52wHigh]?.trim() ?? '';
-      newHighDay = val === '0.00%' || val === '0%';
+      const pct = parsePct(row[i52wHigh]);
+      near52wHigh = pct !== null && pct >= -0.5;
     }
 
     data.push({
       symbol, price, changePercent, rvol,
       unusualVolume: rvol !== null && rvol >= 2,
-      newHighDay, gap, sma20rel, sma50rel, sma200rel,
+      newHighDay: false, near52wHigh, gap, sma20rel, sma50rel, sma200rel,
       avgVolume, float: floatVal, sector, industry, groupStrength,
-      lastUpdated: now,
+      // Finviz's screener carries no trade timestamp; quoteTime stays null.
+      lastUpdated: now, quoteTime: null, priceSource: 'finviz',
     });
   }
 

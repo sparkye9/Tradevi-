@@ -23,9 +23,27 @@ export const STOCK_HONEST_GAPS = HONEST_GAPS;
  * Volume + SMA tape quality. A LOOK requires volume evidence and a side.
  * Weak RVOL, mixed SMAs, or no directional lean is a hard NO TRADE.
  */
+/** Plain label for a quote-gate state, for pills and reasons. */
+export const GATE_LABEL: Record<NonNullable<FinvizQuote['gate']>['state'], string> = {
+  live: 'LIVE',
+  delayed: 'DELAYED',
+  closed: 'MARKET CLOSED',
+  stale: 'STALE',
+  unavailable: 'DATA UNAVAILABLE',
+  unverified: 'EXCHANGE UNVERIFIED',
+  inactive: 'DELISTED',
+};
+
 export function stockQuality(q: FinvizQuote, rvolThreshold: number): StockQuality {
+  // Hard gate first: no LOOK / LONG / SHORT on a quote that is not current,
+  // not timestamped, on an unverified venue, or for a delisted ticker.
+  if (!q.gate || !q.gate.tradeable) {
+    const why = q.gate ? `${GATE_LABEL[q.gate.state]} — ${q.gate.detail}` : 'Quote not checked for freshness.';
+    return { score: 0, label: 'NO_TRADE', side: 'none', headline: `NO TRADE — ${q.gate ? GATE_LABEL[q.gate.state] : 'DATA UNAVAILABLE'}`, reasons: [why] };
+  }
+
   const rvol = q.rvol ?? 0;
-  const chg = q.changePercent ?? 0;
+  const chg = q.changePercent;
   const reasons: string[] = [];
   let score = 0;
 
@@ -45,7 +63,7 @@ export function stockQuality(q: FinvizQuote, rvolThreshold: number): StockQualit
   }
   if (q.newHighDay) {
     score += 15;
-    reasons.push('New day high');
+    reasons.push('Printing at the session high (fresh last trade)');
   }
 
   const smaUp = q.sma50rel === 'above' && q.sma200rel === 'above';
@@ -66,11 +84,15 @@ export function stockQuality(q: FinvizQuote, rvolThreshold: number): StockQualit
     reasons.push('Group weak');
   }
 
+  // Direction needs today's move from the same fresh quote. A flat or
+  // missing change % never picks a side, and the moving averages must not
+  // contradict it (no LONG under both SMAs, no SHORT above both).
   let side: StockSide = 'none';
-  if (smaUp && chg >= 0) side = 'long';
+  if (chg == null) reasons.push('Change % unavailable — no direction');
+  else if (smaUp && chg > 0) side = 'long';
   else if (smaDown && chg < 0) side = 'short';
-  else if (rvol >= rvolThreshold && chg >= 1) side = 'long';
-  else if (rvol >= rvolThreshold && chg <= -1) side = 'short';
+  else if (!smaDown && rvol >= rvolThreshold && chg >= 1) side = 'long';
+  else if (!smaUp && rvol >= rvolThreshold && chg <= -1) side = 'short';
 
   const volumeOk = rvol >= rvolThreshold || q.unusualVolume === true;
   if (!volumeOk || side === 'none' || score < 40) {
@@ -131,6 +153,8 @@ export function plainReasons(q: FinvizQuote, rvolThreshold: number): { ok: boole
       text: `${c >= 0 ? 'Up' : 'Down'} ${Math.abs(c).toFixed(2)}% today${Math.abs(c) < 1 ? ' — a small move' : ''}.`,
     });
   }
-  if (q.newHighDay) out.push({ ok: true, text: 'Just made a new high for the day.' });
+  if (q.newHighDay) out.push({ ok: true, text: 'Trading at today’s high right now (checked on a fresh last trade).' });
+  if (q.near52wHigh) out.push({ ok: true, text: 'Near its 52-week high (daily data).' });
+  if (q.gate && !q.gate.tradeable) out.push({ ok: false, text: `${GATE_LABEL[q.gate.state]}: ${q.gate.detail}` });
   return out;
 }

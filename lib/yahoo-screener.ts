@@ -111,6 +111,8 @@ export interface YahooQuoteRaw {
   /** Yahoo's stated delay for the exchange, in minutes (0 = real-time per Yahoo). */
   exchangeDataDelayedBy?: number;
   quoteSourceName?: string;
+  /** Yahoo listing-venue code (NMS, NYQ, PCX …). */
+  exchange?: string;
 }
 
 const YAHOO_FIELDS = [
@@ -133,6 +135,7 @@ const YAHOO_FIELDS = [
   'marketState',
   'exchangeDataDelayedBy',
   'quoteSourceName',
+  'exchange',
 ].join(',');
 
 export async function fetchYahooQuotes(symbols: string[]): Promise<YahooQuoteRaw[]> {
@@ -217,8 +220,10 @@ export async function fetchYahooScreener(
     const rvol = volume !== null && avgVolume3m !== null && avgVolume3m > 0 ? volume / avgVolume3m : null;
     const fiftyTwoWeekHigh = q.fiftyTwoWeekHigh ?? null;
     const dayHigh = q.regularMarketDayHigh ?? null;
-    const newHighDay = dayHigh !== null && fiftyTwoWeekHigh !== null && fiftyTwoWeekHigh > 0
+    // Day high within 0.5% of the 52-week high. A daily-scale fact, not "new high today".
+    const near52wHigh = dayHigh !== null && fiftyTwoWeekHigh !== null && fiftyTwoWeekHigh > 0
       ? dayHigh >= fiftyTwoWeekHigh * 0.995 : false;
+    const quoteTime = q.regularMarketTime ? new Date(q.regularMarketTime * 1000).toISOString() : null;
     const fiftyDayAvg = q.fiftyDayAverage ?? null;
     const twoHundredDayAvg = q.twoHundredDayAverage ?? null;
     const sma50rel: FinvizQuote['sma50rel'] = price !== null && fiftyDayAvg !== null
@@ -240,9 +245,11 @@ export async function fetchYahooScreener(
     data.push({
       symbol: q.symbol.toUpperCase(), price, changePercent, rvol,
       unusualVolume: rvol !== null && rvol >= 2,
-      newHighDay, gap, sma20rel: null, sma50rel, sma200rel,
+      newHighDay: false, near52wHigh, gap, sma20rel: null, sma50rel, sma200rel,
       avgVolume: avgVolume3m, float: null, sector, industry, groupStrength,
-      lastUpdated: now,
+      lastUpdated: quoteTime ?? now, quoteTime, priceSource: 'yahoo',
+      exchangeCode: q.exchange ?? null,
+      declaredDelaySec: q.exchangeDataDelayedBy != null ? q.exchangeDataDelayedBy * 60 : null,
     });
   }
 

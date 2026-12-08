@@ -17,7 +17,7 @@ export default function MarketWatch({side}:{side?:'call'|'put'}){
     const list=symbols.map(symbol=>{
       const q=t?.quotes?.find(x=>x.symbol===symbol),s=f?.data?.find(x=>x.symbol===symbol);
       const tradier=q?.price!=null&&Number.isFinite(q.price);
-      return {symbol,price:tradier?q!.price:s?.price??null,change:tradier?q!.changePercent:s?.changePercent??null,rvol:s?.rvol??null,source:tradier?'Tradier':s?.priceSource??f?.source??'Unavailable',at:tradier?q!.quoteTime:s?.lastUpdated??null,timeKind:tradier?'Last trade':'Provider update'};
+      return {symbol,price:tradier?q!.price:s?.price??null,change:tradier?q!.changePercent:s?.changePercent??null,rvol:s?.rvol??null,source:tradier?'Tradier':s?.priceSource??f?.source??'Unavailable',at:tradier?q!.quoteTime:s?.quoteTime??null,timeKind:tradier?'Last trade':'Provider update'};
     });
     setRows(list);setError(list.some(r=>r.price!=null)?'':(t?.sourceError||f?.sourceError||'Market feeds unavailable.'));setLoading(false);
   },[]);

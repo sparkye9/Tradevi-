@@ -3,6 +3,8 @@
 interface Props {
   source: string;
   lastUpdated: string; // ISO string
+  /** What lastUpdated is. Use 'fetched' when it is the request time, not a provider timestamp. */
+  kind?: 'updated' | 'fetched';
 }
 
 function fmtTime(iso: string): string {
@@ -18,13 +20,13 @@ function fmtTime(iso: string): string {
   }
 }
 
-export default function SourceTag({ source, lastUpdated }: Props) {
+export default function SourceTag({ source, lastUpdated, kind = 'updated' }: Props) {
   return (
     <span className="inline-flex items-center gap-1 text-xs text-gray-500 bg-[#1a1a1a] border border-[#2a2a2a] px-2 py-0.5 rounded">
       <span className="text-gray-400">Source:</span>
       <span>{source}</span>
       <span className="text-gray-600">|</span>
-      <span>updated {fmtTime(lastUpdated)}</span>
+      <span>{kind} {fmtTime(lastUpdated)}</span>
     </span>
   );
 }

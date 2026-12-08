@@ -3,7 +3,7 @@ import { rateLimit } from '@/lib/rateLimit';
 import { fetchChain, getToken, tradierGet } from '@/lib/tradier';
 import { sanitizeConfig, type CalloutConfig } from '@/lib/premarket/config';
 import { screenOption, shareSizing, type OptionQuote } from '@/lib/premarket/smallAccount';
-import { equitySession } from '@/lib/marketData/session';
+import { equitySession, liveExpirations } from '@/lib/marketData/session';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -32,11 +32,11 @@ export async function GET(request: Request) {
   if (!token) return NextResponse.json({ symbol, side, shares, options: [], error: 'TRADIER_TOKEN not set — option chains unavailable.' });
   try {
     const ex = await tradierGet<{ expirations?: { date?: string | string[] } | null }>(`/markets/options/expirations?symbol=${encodeURIComponent(symbol)}`, token);
-    const all = ex.expirations?.date ? (Array.isArray(ex.expirations.date) ? ex.expirations.date : [ex.expirations.date]) : [];
+    const all = liveExpirations(ex.expirations?.date ? (Array.isArray(ex.expirations.date) ? ex.expirations.date : [ex.expirations.date]) : []).sort();
     const today = sess.todayEt;
     const dte = (d: string) => Math.round((Date.parse(`${d}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86400000);
     const picks = all.filter((d) => dte(d) >= 0 && dte(d) <= cfg.maxDte).slice(0, 2);
-    if (!picks.length && all.length) picks.push(all.find((d) => dte(d) >= 0) ?? all[0]);
+    if (!picks.length && all.length) picks.push(all[0]);
     const type = side === 'long' ? 'call' : 'put';
     const chains = await Promise.all(picks.map((d) => fetchChain(symbol, d, token)));
     const quotes: OptionQuote[] = chains.flat()
