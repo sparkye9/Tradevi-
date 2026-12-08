@@ -5,7 +5,14 @@ export interface FinvizQuote {
   symbol: string;
   rvol: number | null;
   unusualVolume: boolean;
+  /**
+   * True only when a fresh, timestamped intraday quote shows the last trade
+   * at the session high (lib/marketData/quoteGate.ts). Screener scrapes
+   * cannot tell this, so they always send false.
+   */
   newHighDay: boolean;
+  /** Trading at or within 0.5% of the 52-week high (daily data — not an intraday signal). */
+  near52wHigh?: boolean;
   changePercent: number | null;
   gap: number | null;
   sma20rel: 'above' | 'below' | null;
@@ -17,8 +24,32 @@ export interface FinvizQuote {
   industry: string | null;
   groupStrength: 'strong' | 'weak' | 'neutral' | null;
   price: number | null;
+  /**
+   * Provider time of the data on this row. For a Tradier price this is the
+   * last-trade time; for Yahoo, regularMarketTime. When the provider gives
+   * no timestamp this is the fetch time AND quoteTime is null.
+   */
   lastUpdated: string;
+  /** Provider last-trade time (ISO), or null when the provider gave none. Never the fetch time. */
+  quoteTime?: string | null;
   priceSource?: 'tradier' | 'finviz' | 'yahoo';
+  /** Provider exchange code, normalised later by the quote gate. */
+  exchangeCode?: string | null;
+  /** Provider-declared delay in seconds (Yahoo exchangeDataDelayedBy); null when not stated. */
+  declaredDelaySec?: number | null;
+  /** Filled by the screener route — see lib/marketData/quoteGate.ts. */
+  gate?: QuoteGate;
+}
+
+export interface QuoteGate {
+  state: 'live' | 'delayed' | 'closed' | 'stale' | 'unavailable' | 'unverified' | 'inactive';
+  /** Safe to build a LOOK / LONG / SHORT on. False outside live/delayed. */
+  tradeable: boolean;
+  detail: string;
+  ageSec: number | null;
+  exchange: string | null;
+  /** Exchange-qualified TradingView symbol, or null when the venue is not verified. */
+  tvSymbol: string | null;
 }
 
 export interface FinvizFuture {
@@ -30,8 +61,18 @@ export interface FinvizFuture {
   lastUpdated: string;
 }
 
+/** A requested ticker the screener dropped because a reviewed record says it no longer trades. */
+export interface RemovedSymbol {
+  symbol: string;
+  status: string;
+  effective: string;
+  detail: string;
+  successor: string | null;
+}
+
 export interface FinvizResult<T> {
   data: T[];
+  removed?: RemovedSymbol[];
   sourceError?: string;
   source?: string;
   lastUpdated: string;
@@ -284,20 +325,22 @@ export async function fetchFinvizScreener(
 
     const unusualVolume = rvol !== null && rvol >= 2;
 
-    // Finviz 52W High column check for new high of day
+    // Finviz "52W High" is the distance from the 52-week high. It says nothing
+    // about today's intraday high, so it is reported as near52wHigh only.
     const iHighCol = headers.findIndex((h) => h === '52w high' || h === '52w h');
-    let newHighDay = false;
+    let near52wHigh = false;
     if (iHighCol >= 0) {
-      const val = row[iHighCol]?.trim() ?? '';
-      // "0.00%" means price is at 52-week high — reasonable proxy for new high of day on screener
-      newHighDay = val === '0.00%' || val === '0%';
+      const pct = parsePercent(row[iHighCol]);
+      near52wHigh = pct !== null && pct >= -0.5;
     }
 
     data.push({
       symbol,
       rvol,
       unusualVolume,
-      newHighDay,
+      newHighDay: false,
+      near52wHigh,
+      quoteTime: null,
       changePercent,
       gap,
       sma20rel,

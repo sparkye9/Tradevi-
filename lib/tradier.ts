@@ -1,4 +1,5 @@
 import { summarizeActivity, type ActivitySummary } from './activity';
+import { liveExpirations } from './marketData/session';
 // lib/tradier.ts — Tradier API options fetcher
 
 export interface TradierContract {
@@ -45,6 +46,9 @@ export interface TradierQuote {
   low: number | null;
   open: number | null;
   quoteTime: string | null; // ISO, from Tradier's trade_date (epoch ms)
+  /** Tradier single-letter listing-venue code (Q, N, P …). */
+  exchange?: string | null;
+  prevClose?: number | null;
 }
 
 export interface TradierQuotesResult {
@@ -132,7 +136,8 @@ export async function fetchTradierOptions(
       expirations: { date: string[] | string } | null;
     }>(`/markets/options/expirations?symbol=${encodeURIComponent(symbol)}`, token);
     const raw=expData.expirations?.date;
-    expirations=Array.isArray(raw)?raw:raw?[raw]:[];
+    // Never pick a past or already-closed expiration as "nearest".
+    expirations=liveExpirations((Array.isArray(raw)?raw:raw?[raw]:[]).slice().sort());
   } catch (err) {
     return {
       contracts: [],
@@ -145,7 +150,7 @@ export async function fetchTradierOptions(
   if (!expirations.length) {
     return {
       contracts: [],
-      sourceError: `No expirations found for ${symbol}`,
+      sourceError: `No open (unexpired) expirations found for ${symbol}`,
       source: 'Tradier',
       lastUpdated: now,
     };
@@ -227,6 +232,8 @@ type QuoteRow = {
   low: number | null;
   open: number | null;
   trade_date: number | null; // epoch millis
+  exch?: string | null;
+  prevclose?: number | null;
 };
 
 /**
@@ -267,6 +274,8 @@ export async function fetchTradierQuotes(symbols: string[]): Promise<TradierQuot
     low: r.low ?? null,
     open: r.open ?? null,
     quoteTime: r.trade_date ? new Date(r.trade_date).toISOString() : null,
+    exchange: r.exch ?? null,
+    prevClose: r.prevclose ?? null,
   }));
 
   return { quotes, source: 'Tradier', lastUpdated: now };

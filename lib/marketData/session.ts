@@ -144,3 +144,16 @@ export function equitySession(now: Date = new Date()): EquitySessionInfo {
     label,
   };
 }
+
+/**
+ * Option expirations that can still be traded at `now`. Drops past dates,
+ * and today's date once today's regular session has closed (standard equity
+ * options stop trading at the close; a few index products trade 15 min
+ * later, which this deliberately does not model — it errs toward "expired").
+ * Input order is kept; malformed dates are dropped.
+ */
+export function liveExpirations(expirations: readonly string[], now: Date = new Date()): string[] {
+  const { ymd, minutes } = etWallClock(now);
+  const todayClosed = !isEquityTradingDay(ymd) || minutes >= regularCloseMinutes(ymd);
+  return expirations.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(e) && (e > ymd || (e === ymd && !todayClosed)));
+}

@@ -111,7 +111,7 @@ function SmallLookCard({
       <p className="text-[11px] text-gray-500">{quality.headline}</p>
       <ContractToggle symbol={q.symbol} />
       <div className="flex justify-end pt-1 border-t border-[#1e1e1e]">
-        <TradingViewButton symbol={q.symbol} label="Confirm on TradingView" />
+        <TradingViewButton symbol={q.symbol} exchange={q.gate?.exchange} label="Confirm on TradingView" />
       </div>
     </div>
   );
@@ -176,6 +176,7 @@ export default function OpportunityFinderPage() {
         loading={loading}
         source={data?.source}
         lastUpdated={data?.lastUpdated}
+        removed={data?.removed}
       />
 
       <div className="bg-[#111111] border border-[#1e1e1e] rounded-2xl p-4 space-y-3">

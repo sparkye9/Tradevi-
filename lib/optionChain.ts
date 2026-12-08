@@ -4,6 +4,7 @@
 
 import { fetchChain, fetchTradierQuotes, getToken, tradierGet } from './tradier';
 import { getYahooSession, type YahooOptionContract } from './yahoo-fallback';
+import { liveExpirations } from './marketData/session';
 
 export interface ChainLeg {
   bid: number | null;
@@ -74,8 +75,9 @@ async function tradierChain(symbol: string, expiration: string | null): Promise<
       token,
     );
     const raw = expData.expirations?.date ?? [];
-    const expirations = Array.isArray(raw) ? raw : [raw];
-    if (!expirations.length) return empty(symbol, 'Tradier', `No options found for ${symbol}`);
+    // Past dates and today's after the close are not tradeable — never default to them.
+    const expirations = liveExpirations((Array.isArray(raw) ? raw : [raw]).slice().sort());
+    if (!expirations.length) return empty(symbol, 'Tradier', `No unexpired options found for ${symbol}`);
     const exp = expiration && expirations.includes(expiration) ? expiration : expirations[0];
 
     const [chain, quotes] = await Promise.all([fetchChain(symbol, exp, token), fetchTradierQuotes([symbol])]);

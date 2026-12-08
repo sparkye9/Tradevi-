@@ -2,6 +2,7 @@
 import SourceTag from '@/components/ui/SourceTag';
 import { MARKET_TICKERS } from '@/store/tradeviStore';
 import WatchlistEditor from '@/components/stocks/WatchlistEditor';
+import type { RemovedSymbol } from '@/lib/finviz';
 
 export default function ScanControls({
   watchlistLen,
@@ -14,6 +15,7 @@ export default function ScanControls({
   source,
   lastUpdated,
   showRvol = true,
+  removed,
 }: {
   watchlistLen: number;
   scanMode: 'watchlist' | 'market';
@@ -25,6 +27,7 @@ export default function ScanControls({
   source?: string;
   lastUpdated?: string;
   showRvol?: boolean;
+  removed?: RemovedSymbol[];
 }) {
   return (
     <div className="p-3 bg-[#111111] border border-[#1e1e1e] rounded-2xl space-y-3">
@@ -48,7 +51,7 @@ export default function ScanControls({
                 : 'text-gray-500 hover:text-gray-300'
             }`}
           >
-            Whole market ({MARKET_TICKERS.length})
+            Curated list ({MARKET_TICKERS.length})
           </button>
         </div>
 
@@ -76,9 +79,20 @@ export default function ScanControls({
         </button>
 
         <div className="ml-auto">
-          {source && lastUpdated && <SourceTag source={source} lastUpdated={lastUpdated} />}
+          {source && lastUpdated && <SourceTag source={source} lastUpdated={lastUpdated} kind="fetched" />}
         </div>
       </div>
+      {removed && removed.length > 0 && (
+        <div className="pt-3 border-t border-[#1e1e1e] text-[11px] text-gray-400 space-y-1">
+          <div className="font-semibold text-red-300">Not scanned — no longer trades under this ticker:</div>
+          {removed.map((r) => (
+            <div key={r.symbol}>
+              <span className="font-mono text-gray-200">{r.symbol}</span> · {r.status} {r.effective}
+              {r.successor ? ` · now ${r.successor} (add it yourself if you want it scanned)` : ''}
+            </div>
+          ))}
+        </div>
+      )}
       {scanMode === 'watchlist' && (
         <div className="pt-3 border-t border-[#1e1e1e]">
           <WatchlistEditor />

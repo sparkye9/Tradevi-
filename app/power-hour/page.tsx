@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import SourceTag from '@/components/ui/SourceTag';
 import DataUnavailable from '@/components/ui/DataUnavailable';
 import TradingViewButton from '@/components/ui/TradingViewButton';
+import QuoteGatePill from '@/components/stocks/QuoteGatePill';
 import VerdictBadge from '@/components/stocks/VerdictBadge';
 import { useTradeviStore, MARKET_TICKERS } from '@/store/tradeviStore';
 import { stockQuality, STOCK_HONEST_GAPS, type StockQuality } from '@/lib/stockQuality';
@@ -106,6 +107,7 @@ function CandidateCard({ q, quality }: { q: FinvizQuote; quality: StockQuality }
         </div>
         <div className="flex flex-col items-end gap-1">
           <VerdictBadge quality={quality} />
+          <QuoteGatePill q={q} />
           {q.rvol !== null && (
             <span className="text-xs font-mono text-gray-500">RVOL {q.rvol.toFixed(2)}</span>
           )}
@@ -143,7 +145,7 @@ function CandidateCard({ q, quality }: { q: FinvizQuote; quality: StockQuality }
         >
           {showOptions ? '▼ Contracts' : '▶ Contracts'}
         </button>
-        <TradingViewButton symbol={q.symbol} label="Chart" />
+        <TradingViewButton symbol={q.symbol} exchange={q.gate?.exchange} label="Chart" />
       </div>
 
       {showOptions && <OptionsPanel symbol={q.symbol} />}
@@ -420,7 +422,7 @@ function PowerHourContent() {
                 : 'text-gray-500 hover:text-gray-300'
             }`}
           >
-            Market Scan ({MARKET_TICKERS.length})
+            Curated list ({MARKET_TICKERS.length})
           </button>
         </div>
 
@@ -442,6 +444,12 @@ function PowerHourContent() {
       </div>
 
       {data?.sourceError && <DataUnavailable reason={data.sourceError} />}
+      {data?.removed && data.removed.length > 0 && (
+        <div className="text-[11px] text-gray-400 bg-[#111111] border border-[#1e1e1e] rounded-xl p-3">
+          <span className="font-semibold text-red-300">Not scanned (no longer trades under this ticker): </span>
+          {data.removed.map((r) => `${r.symbol} — ${r.status} ${r.effective}${r.successor ? `, now ${r.successor}` : ''}`).join(' · ')}
+        </div>
+      )}
 
       {looks.length > 0 && (
         <section>
