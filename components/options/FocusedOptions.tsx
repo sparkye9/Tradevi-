@@ -309,7 +309,11 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
   }, []);
 
   const live = report?.status === 'LIVE';
-  const expired = live && !!report && now - Date.parse(report.asOf) > 90_000;
+  const refreshSec = report?.refreshSec ?? 30;
+  const expired = live && !!report && now - Date.parse(report.asOf) > (refreshSec + 60) * 1000;
+  // Freshness is re-checked as you look: a cached scan never shows a plan on a price older than the limit.
+  const rowFresh = (r: ScanRow) =>
+    r.fresh && (!report?.maxDataAgeSec || (!!r.quoteTime && now - Date.parse(r.quoteTime) <= report.maxDataAgeSec * 1000));
   const budgetN = Math.max(1, Number(budget) || 0);
   const onBudget = (n: number) => setBudget(String(n));
   // Power Hour panel: power-window trades once 14:38 ET arrives; before that, the regular session's.
@@ -332,7 +336,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       <header>
         <p className="label">
           {power ? 'Power Hour · entries 14:38, exit by 15:20 ET' : 'Signal desk · 23/5 — regular, pre-market, after-hours and overnight'}
-          {report && report.status === 'LIVE' ? ` · now: ${report.sessionLabel}` : ''}
+          {report && report.status === 'LIVE' ? ` · now: ${report.sessionLabel} · data: ${report.source}` : ''}
         </p>
         <h1 className="text-3xl font-bold mt-1">{side === 'call' ? 'Calls' : 'Puts'}</h1>
         <p className="text-sm text-gray-400 mt-1">
@@ -397,16 +401,16 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       {live && !expired && active.length === 0 && (
         <div className="card">
           <h2 className="text-xl font-bold">NO {side === 'call' ? 'CALL' : 'PUT'} OPPORTUNITY RIGHT NOW</h2>
-          <p className="text-sm text-gray-400 mt-1">Scanning every 30 seconds. A setup shows up here the minute one forms, with the entry, stop, targets and a contract that fits your budget.</p>
+          <p className="text-sm text-gray-400 mt-1">Scanning every {refreshSec >= 120 ? `${Math.round(refreshSec / 60)} minutes` : `${refreshSec} seconds`}. A setup shows up here the minute one forms, with the entry, stop, targets and a contract that fits your budget.</p>
         </div>
       )}
-      {expired && <div className="card text-sm text-amber-300">Scan is more than 90 seconds old — refresh before acting.</div>}
+      {expired && <div className="card text-sm text-amber-300">Scan is more than {refreshSec + 60} seconds old — refresh before acting.</div>}
 
       <div className="grid gap-4 lg:grid-cols-2">
         {active.map(({ row, t }) => (
           <TradeCard
             key={row.symbol + t.id}
-            row={row}
+            row={rowFresh(row) === row.fresh ? row : { ...row, fresh: false }}
             t={t}
             budget={budgetN}
             live={live}
