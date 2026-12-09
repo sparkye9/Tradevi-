@@ -13,6 +13,10 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 const SYMBOLS = ['SPY', 'QQQ', 'IWM', 'NVDA', 'TSLA', 'AMD', 'AAPL', 'META', 'MSFT', 'AMZN', 'PLTR', 'IBIT', 'MARA', 'RIOT', 'CLSK'];
+// Overnight on Tiingo's free plan (50 requests/hour): 4 tickers every 6 minutes = 40/hour.
+const TIINGO_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'IBIT'];
+const TIINGO_REFRESH_S = 360;
+const DEFAULT_REFRESH_S = 30;
 const POWER_START = 878; // 14:38 ET
 const POWER_EXIT = 920; // 15:20 ET
 const QUOTE_MAX_AGE_S = 90;
@@ -27,7 +31,6 @@ const SESSION_NAME: Record<CalloutSessionKind, string> = {
   OVERNIGHT: 'Overnight session',
   CLOSED: 'Closed',
 };
-const CACHE_TTL_MS = 20_000;
 
 type Row = { timestamp: number; open: number; high: number; low: number; close: number; volume: number };
 
@@ -53,6 +56,10 @@ export interface ScanReport {
   session: CalloutSessionKind;
   /** Listed stock options trade only in the regular session; outside it, plans are on the shares. */
   optionsOpen: boolean;
+  /** Seconds between provider scans; the page treats the report as stale after this plus 60 s. */
+  refreshSec: number;
+  /** A row's price older than this (checked when viewed, not only when scanned) means no acting on it. */
+  maxDataAgeSec: number;
   sessionDate: string | null;
   sessionLabel: string;
   message: string;
@@ -83,10 +90,13 @@ async function scan(now: Date): Promise<ScanReport> {
   const exitMinute = regular ? closeMin - 10 : sess.deadlineMinute; // 15:50 (12:50 early close); extended: session deadline
   // Overnight (Blue Ocean ATS) prints come from Tiingo BOATS when a key is set; Tradier does not carry them.
   const tiingo = sess.kind === 'OVERNIGHT' ? tiingoKey() : null;
+  const symbols = tiingo ? TIINGO_SYMBOLS : SYMBOLS;
   const base = {
     schema: 'tradevi.trade-plans.v2' as const,
     session: sess.kind,
     optionsOpen: regular,
+    refreshSec: tiingo ? TIINGO_REFRESH_S : DEFAULT_REFRESH_S,
+    maxDataAgeSec: regular ? BAR_MAX_AGE_S : EXT_BAR_MAX_AGE_S,
     sessionDate: date,
     sessionLabel: SESSION_NAME[sess.kind],
     asOf: now.toISOString(),
@@ -109,7 +119,7 @@ async function scan(now: Date): Promise<ScanReport> {
   }
 
   // Overnight with Tiingo: Tradier's quote is the 8 PM after-hours print, so it is not used.
-  const quotes = tiingo ? { quotes: [] as Awaited<ReturnType<typeof fetchTradierQuotes>>['quotes'], sourceError: undefined } : await fetchTradierQuotes(SYMBOLS);
+  const quotes = tiingo ? { quotes: [] as Awaited<ReturnType<typeof fetchTradierQuotes>>['quotes'], sourceError: undefined } : await fetchTradierQuotes(symbols);
   const start = `${sess.startDate} ${pad(sess.startMinute)}`;
   const end = `${clock.ymd} ${pad(clock.minutes)}`;
   const nowSec = now.getTime() / 1000;
@@ -117,7 +127,7 @@ async function scan(now: Date): Promise<ScanReport> {
   const maxBarAge = regular ? BAR_MAX_AGE_S : EXT_BAR_MAX_AGE_S;
 
   const rows = await Promise.all(
-    SYMBOLS.map(async (symbol): Promise<ScanRow> => {
+    symbols.map(async (symbol): Promise<ScanRow> => {
       const q = quotes.quotes.find((x) => x.symbol === symbol);
       let quoteAge = q?.quoteTime ? nowSec - Date.parse(q.quoteTime) / 1000 : Infinity;
       const row: ScanRow = {
@@ -136,7 +146,7 @@ async function scan(now: Date): Promise<ScanReport> {
         const provider = tiingo ? 'Tiingo BOATS' : 'Tradier';
         let fetched: PlanBar[];
         if (tiingo) {
-          const t = await fetchTiingoOvernightBars(symbol, sess.startDate, tiingo);
+          const t = await fetchTiingoOvernightBars(symbol, sess.startDate, tiingo, now.getTime());
           if (t.error) {
             row.reason = t.error;
             return row;
@@ -201,14 +211,32 @@ export async function GET(request: Request) {
   const limited = rateLimit(request, 'trade-plans', { capacity: 30, perMinute: 20 });
   if (limited) return limited;
   const fresh = new URL(request.url).searchParams.get('refresh') === '1';
-  if (!fresh && cache && Date.now() - cache.ts < CACHE_TTL_MS) {
-    return NextResponse.json(cache.report, { headers: { 'Cache-Control': 'no-store', 'X-Scan-Cache': 'hit' } });
+  const ttlMs = (r: ScanReport) => Math.max(r.refreshSec, DEFAULT_REFRESH_S) * 1000 - 10_000;
+  // A forced refresh may skip the short Tradier cache, never the metered Tiingo one.
+  const metered = (r: ScanReport) => r.refreshSec > DEFAULT_REFRESH_S;
+  if (cache && Date.now() - cache.ts < ttlMs(cache.report) && (!fresh || metered(cache.report))) {
+    return NextResponse.json(cache.report, { headers: { ...cacheHeaders(cache.report, cache.ts), 'X-Scan-Cache': 'hit' } });
   }
   // One scan at a time: concurrent viewers share it instead of multiplying provider calls.
   inflight ??= scan(new Date()).finally(() => {
     inflight = null;
   });
   const report = await inflight;
-  if (report.status !== 'UNAVAILABLE') cache = { ts: Date.now(), report };
-  return NextResponse.json(report, { headers: { 'Cache-Control': 'no-store' } });
+  const ts = Date.now();
+  if (report.status !== 'UNAVAILABLE') cache = { ts, report };
+  return NextResponse.json(report, { headers: cacheHeaders(report, ts) });
+}
+
+/**
+ * Metered (Tiingo) scans are shared through Vercel's CDN for the rest of their
+ * refresh window, so every viewer and server instance reuses one scan.
+ * Browsers never cache (Cache-Control stays no-store, as for every API route);
+ * Vercel-CDN-Cache-Control applies to Vercel's edge cache only.
+ */
+function cacheHeaders(r: ScanReport, ts: number): Record<string, string> {
+  const headers: Record<string, string> = { 'Cache-Control': 'no-store' };
+  if (r.status !== 'LIVE' || r.refreshSec <= DEFAULT_REFRESH_S) return headers;
+  const left = Math.floor((ts + r.refreshSec * 1000 - 10_000 - Date.now()) / 1000);
+  if (left > 0) headers['Vercel-CDN-Cache-Control'] = `max-age=${left}`;
+  return headers;
 }

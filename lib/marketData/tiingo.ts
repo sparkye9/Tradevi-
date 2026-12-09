@@ -8,6 +8,34 @@ import type { PlanBar } from '@/lib/tradePlan';
  */
 const BASE = 'https://api.tiingo.com';
 
+/**
+ * Free Tiingo plan: 50 requests/hour, 1,000/day. The overnight scan makes 4
+ * requests every 6 minutes (40/hour). These guards keep a bug, a cold-start
+ * burst or a bad key from spending the allowance:
+ *  - hard cap of HOURLY_BUDGET requests per clock hour (per server instance);
+ *  - after a 401/403/429, no Tiingo calls for PAUSE_MS.
+ */
+export const HOURLY_BUDGET = 45;
+export const PAUSE_MS = 30 * 60_000;
+let budget = { hour: -1, used: 0 };
+let paused: { until: number; reason: string } | null = null;
+
+export function resetTiingoGuards() {
+  budget = { hour: -1, used: 0 };
+  paused = null;
+}
+
+/** Takes one request from the hourly budget; null when allowed, else the reason. */
+function spend(nowMs: number): string | null {
+  if (paused && nowMs < paused.until) return paused.reason;
+  paused = null;
+  const hour = Math.floor(nowMs / 3_600_000);
+  if (budget.hour !== hour) budget = { hour, used: 0 };
+  if (budget.used >= HOURLY_BUDGET) return 'Tiingo hourly request budget used — overnight scanning resumes at the top of the hour.';
+  budget.used += 1;
+  return null;
+}
+
 export function tiingoKey(): string | null {
   return process.env.TIINGO_API_KEY?.trim() || null;
 }
@@ -76,7 +104,10 @@ export async function fetchTiingoOvernightBars(
   symbol: string,
   startDate: string,
   key: string,
+  nowMs = Date.now(),
 ): Promise<TiingoBarsResult> {
+  const blocked = spend(nowMs);
+  if (blocked) return { bars: [], error: blocked };
   const url = `${BASE}/boats/${encodeURIComponent(symbol.toLowerCase())}/prices?startDate=${startDate}&resampleFreq=1min&columns=open,high,low,close,volume`;
   try {
     const res = await fetch(url, {
@@ -85,7 +116,12 @@ export async function fetchTiingoOvernightBars(
       signal: AbortSignal.timeout(8000),
     });
     const text = await res.text();
-    if (!res.ok) return { bars: [], error: tiingoErrorText(res.status, text) };
+    if (!res.ok) {
+      const error = tiingoErrorText(res.status, text);
+      // Retrying a refused key or a rate limit only burns the allowance.
+      if (res.status === 401 || res.status === 403 || res.status === 429) paused = { until: nowMs + PAUSE_MS, reason: error };
+      return { bars: [], error };
+    }
     let json: unknown;
     try {
       json = JSON.parse(text);

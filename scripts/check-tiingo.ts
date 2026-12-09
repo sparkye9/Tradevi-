@@ -4,7 +4,7 @@
  * and a missing BOATS entitlement becomes a clear reason, not empty data.
  * Run: npx tsx scripts/check-tiingo.ts
  */
-import { fetchTiingoOvernightBars, parseTiingoBars, tiingoErrorText, tiingoKey } from '../lib/marketData/tiingo';
+import { HOURLY_BUDGET, PAUSE_MS, fetchTiingoOvernightBars, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey } from '../lib/marketData/tiingo';
 
 let failed = 0;
 function check(name: string, cond: boolean, extra?: unknown) {
@@ -50,6 +50,7 @@ if (prevKey === undefined) delete process.env.TIINGO_API_KEY;
 else process.env.TIINGO_API_KEY = prevKey;
 
 async function main() {
+  resetTiingoGuards();
   const realFetch = globalThis.fetch;
   let seen: { url: string; auth: string | null } | null = null;
   const fake = (status: number, body: string) =>
@@ -78,6 +79,54 @@ async function main() {
   }) as typeof fetch;
   const down = await fetchTiingoOvernightBars('AAPL', '2026-12-08', 'k');
   check('network failure → no bars + reason', down.bars.length === 0 && !!down.error);
+
+  // ── Free-plan guards: 50 requests/hour ──
+  let calls = 0;
+  const counting = (status: number, body: string) =>
+    (async () => {
+      calls += 1;
+      return new Response(body, { status });
+    }) as typeof fetch;
+  const H = Date.parse('2026-12-09T03:00:00Z');
+
+  resetTiingoGuards();
+  calls = 0;
+  globalThis.fetch = counting(200, JSON.stringify(rows));
+  for (let i = 0; i < 60; i++) await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H + i * 1000);
+  check(`never more than ${HOURLY_BUDGET} requests in one clock hour`, calls === HOURLY_BUDGET, calls);
+  check('budget under the 50/hour free limit', HOURLY_BUDGET < 50);
+  const over = await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H + 59 * 60_000);
+  check('over budget → no bars + reason, no request', over.bars.length === 0 && /budget/.test(over.error ?? '') && calls === HOURLY_BUDGET);
+  const next = await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H + 60 * 60_000);
+  check('budget resets at the next hour', next.error === null && calls === HOURLY_BUDGET + 1);
+  check('4 tickers every 6 minutes fits the budget', 4 * (60 / 6) <= HOURLY_BUDGET);
+
+  resetTiingoGuards();
+  calls = 0;
+  globalThis.fetch = counting(403, JSON.stringify({ detail: ent }));
+  await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H);
+  for (const sym of ['QQQ', 'IWM', 'IBIT']) await fetchTiingoOvernightBars(sym, '2026-12-08', 'k', H + 1000);
+  check('after a 403, later calls are paused (1 request, not 4)', calls === 1, calls);
+  const stillPaused = await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H + PAUSE_MS - 1000);
+  check('paused calls still explain why', /BOATS add-on/.test(stillPaused.error ?? '') && calls === 1);
+  globalThis.fetch = counting(200, JSON.stringify(rows));
+  const resumed = await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H + PAUSE_MS + 1000);
+  check('calls resume after the pause', resumed.error === null && calls === 2);
+
+  resetTiingoGuards();
+  calls = 0;
+  globalThis.fetch = counting(429, '');
+  await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H);
+  await fetchTiingoOvernightBars('QQQ', '2026-12-08', 'k', H + 5000);
+  check('after a 429, later calls are paused', calls === 1);
+
+  resetTiingoGuards();
+  calls = 0;
+  globalThis.fetch = counting(502, '');
+  await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H);
+  await fetchTiingoOvernightBars('QQQ', '2026-12-08', 'k', H + 5000);
+  check('a 5xx does not pause (transient)', calls === 2);
+  resetTiingoGuards();
   globalThis.fetch = realFetch;
 
   if (failed) {
