@@ -332,7 +332,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       <header>
         <p className="label">
           {power ? 'Power Hour · entries 14:38, exit by 15:20 ET' : 'Signal desk · 23/5 — regular, pre-market, after-hours and overnight'}
-          {report && report.status === 'LIVE' ? ` · now: ${report.sessionLabel}` : ''}
+          {report && report.status === 'LIVE' ? ` · now: ${report.sessionLabel} · data: ${report.source}` : ''}
         </p>
         <h1 className="text-3xl font-bold mt-1">{side === 'call' ? 'Calls' : 'Puts'}</h1>
         <p className="text-sm text-gray-400 mt-1">

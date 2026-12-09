@@ -5,6 +5,7 @@ import { rateLimit } from '@/lib/rateLimit';
 import { etWallClock, regularCloseMinutes } from '@/lib/marketData/session';
 import { calloutSession, inCalloutSession, type CalloutSessionKind } from '@/lib/overnightSession';
 import { pickContracts } from '@/lib/optionPicks';
+import { fetchTiingoOvernightBars, tiingoKey } from '@/lib/marketData/tiingo';
 import { planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
 
 export const runtime = 'nodejs';
@@ -80,6 +81,8 @@ async function scan(now: Date): Promise<ScanReport> {
   const clock = etWallClock(now);
   const closeMin = regular ? regularCloseMinutes(date) : 0;
   const exitMinute = regular ? closeMin - 10 : sess.deadlineMinute; // 15:50 (12:50 early close); extended: session deadline
+  // Overnight (Blue Ocean ATS) prints come from Tiingo BOATS when a key is set; Tradier does not carry them.
+  const tiingo = sess.kind === 'OVERNIGHT' ? tiingoKey() : null;
   const base = {
     schema: 'tradevi.trade-plans.v2' as const,
     session: sess.kind,
@@ -87,7 +90,11 @@ async function scan(now: Date): Promise<ScanReport> {
     sessionDate: date,
     sessionLabel: SESSION_NAME[sess.kind],
     asOf: now.toISOString(),
-    source: regular ? 'Tradier 1-minute bars (regular session) and quotes' : 'Tradier 1-minute bars (extended / overnight session) and quotes',
+    source: regular
+      ? 'Tradier 1-minute bars (regular session) and quotes'
+      : tiingo
+        ? 'Tiingo BOATS 1-minute bars (Blue Ocean ATS overnight trades)'
+        : 'Tradier 1-minute bars (extended / overnight session) and quotes',
   };
   if (!token || process.env.TRADIER_ENV === 'sandbox') {
     return { ...base, status: 'UNAVAILABLE', message: 'A production Tradier token (TRADIER_TOKEN, TRADIER_ENV=production) is required. No simulated trades are shown.', rows: [] };
@@ -101,7 +108,8 @@ async function scan(now: Date): Promise<ScanReport> {
     };
   }
 
-  const quotes = await fetchTradierQuotes(SYMBOLS);
+  // Overnight with Tiingo: Tradier's quote is the 8 PM after-hours print, so it is not used.
+  const quotes = tiingo ? { quotes: [] as Awaited<ReturnType<typeof fetchTradierQuotes>>['quotes'], sourceError: undefined } : await fetchTradierQuotes(SYMBOLS);
   const start = `${sess.startDate} ${pad(sess.startMinute)}`;
   const end = `${clock.ymd} ${pad(clock.minutes)}`;
   const nowSec = now.getTime() / 1000;
@@ -111,7 +119,7 @@ async function scan(now: Date): Promise<ScanReport> {
   const rows = await Promise.all(
     SYMBOLS.map(async (symbol): Promise<ScanRow> => {
       const q = quotes.quotes.find((x) => x.symbol === symbol);
-      const quoteAge = q?.quoteTime ? nowSec - Date.parse(q.quoteTime) / 1000 : Infinity;
+      let quoteAge = q?.quoteTime ? nowSec - Date.parse(q.quoteTime) / 1000 : Infinity;
       const row: ScanRow = {
         symbol,
         price: q?.price ?? null,
@@ -125,22 +133,40 @@ async function scan(now: Date): Promise<ScanReport> {
         contracts: { call: [], put: [] },
       };
       try {
-        const data = await tradierGet<{ series: { data: Row[] | Row } | null }>(
-          `/markets/timesales?symbol=${symbol}&interval=1min&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&session_filter=${regular ? 'open' : 'all'}`,
-          token,
-        );
-        const raw = data.series?.data;
-        const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-        const bars: PlanBar[] = list
-          .map((b) => ({ time: b.timestamp > 1e12 ? b.timestamp / 1000 : b.timestamp, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }))
+        const provider = tiingo ? 'Tiingo BOATS' : 'Tradier';
+        let fetched: PlanBar[];
+        if (tiingo) {
+          const t = await fetchTiingoOvernightBars(symbol, sess.startDate, tiingo);
+          if (t.error) {
+            row.reason = t.error;
+            return row;
+          }
+          fetched = t.bars;
+        } else {
+          const data = await tradierGet<{ series: { data: Row[] | Row } | null }>(
+            `/markets/timesales?symbol=${symbol}&interval=1min&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&session_filter=${regular ? 'open' : 'all'}`,
+            token,
+          );
+          const raw = data.series?.data;
+          const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+          fetched = list.map((b) => ({ time: b.timestamp > 1e12 ? b.timestamp / 1000 : b.timestamp, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }));
+        }
+        const bars: PlanBar[] = fetched
           // Completed bars of this session only — the forming minute would repaint.
           .filter((b) => Object.values(b).every(Number.isFinite) && b.time + 60 <= nowSec && inCalloutSession(b.time, sess))
           .sort((a, b) => a.time - b.time);
         if (!bars.length) {
-          row.reason = `No ${SESSION_NAME[sess.kind].toLowerCase()} bars returned by Tradier yet.`;
+          row.reason = `No ${SESSION_NAME[sess.kind].toLowerCase()} bars returned by ${provider} yet.${sess.kind === 'OVERNIGHT' && !tiingo ? ' Overnight prices need TIINGO_API_KEY (Tiingo BOATS).' : ''}`;
           return row;
         }
-        const lastBarAge = nowSec - (bars[bars.length - 1].time + 60);
+        const last = bars[bars.length - 1];
+        const lastBarAge = nowSec - (last.time + 60);
+        if (tiingo) {
+          // No separate overnight quote: the latest completed trade bar is the price, stamped at its close.
+          row.price = last.close;
+          row.quoteTime = new Date((last.time + 60) * 1000).toISOString();
+          quoteAge = lastBarAge;
+        }
         row.fresh = quoteAge >= 0 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
         row.tape = tapeActivity(bars);
         const both = (opts: Parameters<typeof planTrades>[2]) => sortTrades([...planTrades(bars, 'call', opts), ...planTrades(bars, 'put', opts)]);
