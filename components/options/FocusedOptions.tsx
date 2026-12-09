@@ -99,7 +99,23 @@ function readBudget(): string {
   return '25';
 }
 
-function TradeCard({ row, t, budget, live, onBudget }: { row: ScanRow; t: PlannedTrade; budget: number; live: boolean; onBudget: (n: number) => void }) {
+function TradeCard({
+  row,
+  t,
+  budget,
+  live,
+  onBudget,
+  optionsOpen,
+  sessionLabel,
+}: {
+  row: ScanRow;
+  t: PlannedTrade;
+  budget: number;
+  live: boolean;
+  onBudget: (n: number) => void;
+  optionsOpen: boolean;
+  sessionLabel: string;
+}) {
   const up = t.side === 'call';
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const c = t.active ? contractForBudget(row.contracts[t.side], budget, today) : null;
@@ -161,7 +177,18 @@ function TradeCard({ row, t, budget, live, onBudget }: { row: ScanRow; t: Planne
         {stale && <p className="text-rose-300 text-xs mt-1">Quotes are not fresh — do not act on this until the scan is current.</p>}
       </div>
 
-      {t.active && (
+      {t.active && !optionsOpen && (
+        <div className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 text-sm">
+          <p>
+            <b>{sessionLabel} · stock setup.</b> Listed options don&apos;t trade until 9:30 AM ET, so this plan is on the{' '}
+            {t.side === 'call' ? 'shares (buy)' : 'shares (sell / short)'} at a broker with extended or 24-hour stock trading. Use limit orders —
+            spreads are wider outside regular hours.
+          </p>
+          <p className="text-xs text-gray-400 mt-1">If the levels still hold at the 9:30 open, the Calls / Puts scan will attach a contract that fits your budget.</p>
+        </div>
+      )}
+
+      {t.active && optionsOpen && (
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-sm">
           {c ? (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -303,7 +330,10 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
   return (
     <section className="max-w-6xl space-y-4">
       <header>
-        <p className="label">{power ? 'Power Hour · entries 14:38, exit by 15:20 ET' : 'Options signal desk · regular market session'}</p>
+        <p className="label">
+          {power ? 'Power Hour · entries 14:38, exit by 15:20 ET' : 'Signal desk · 23/5 — regular, pre-market, after-hours and overnight'}
+          {report && report.status === 'LIVE' ? ` · now: ${report.sessionLabel}` : ''}
+        </p>
         <h1 className="text-3xl font-bold mt-1">{side === 'call' ? 'Calls' : 'Puts'}</h1>
         <p className="text-sm text-gray-400 mt-1">
           Finds setups as volume builds — before and with the big buyers and sellers — with entry, stop, two targets and a time exit.
@@ -339,7 +369,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         </div>
         <div>
           <p className="label">Scan</p>
-          <p className="font-semibold">{loading && !report ? 'Scanning…' : error ? 'Unavailable' : expired ? 'STALE' : live ? 'LIVE' : report ? 'MARKET CLOSED' : 'Waiting'}</p>
+          <p className="font-semibold">{loading && !report ? 'Scanning…' : error ? 'Unavailable' : expired ? 'STALE' : live ? `LIVE · ${report!.sessionLabel}` : report ? 'MARKET CLOSED' : 'Waiting'}</p>
           <p className="text-xs text-gray-400">
             {report ? `${et(report.asOf)} ET · ${active.length} opportunit${active.length === 1 ? 'y' : 'ies'}` : '—'}
           </p>
@@ -356,11 +386,11 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       {report?.status === 'RECAP' && (
         <div className="card">
           <h2 className="text-xl font-bold">MARKET CLOSED</h2>
-          <p className="text-sm text-gray-400 mt-1">{report.sessionLabel}. New {side} opportunities appear here once the market opens at 9:30 AM ET and the first setups form.</p>
+          <p className="text-sm text-gray-400 mt-1">{report.message}</p>
         </div>
       )}
       {report?.status === 'UNAVAILABLE' && <p className="card text-sm text-rose-300">{report.message}</p>}
-      {power && live && !powerOpen && (
+      {power && live && report?.session === 'REGULAR' && !powerOpen && (
         <p className="text-xs text-gray-400">Power Hour entries start at 2:38 PM ET. Until then this panel shows the regular session&apos;s plans.</p>
       )}
 
@@ -374,7 +404,16 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
 
       <div className="grid gap-4 lg:grid-cols-2">
         {active.map(({ row, t }) => (
-          <TradeCard key={row.symbol + t.id} row={row} t={t} budget={budgetN} live={live} onBudget={onBudget} />
+          <TradeCard
+            key={row.symbol + t.id}
+            row={row}
+            t={t}
+            budget={budgetN}
+            live={live}
+            onBudget={onBudget}
+            optionsOpen={report?.optionsOpen ?? true}
+            sessionLabel={report?.sessionLabel ?? ''}
+          />
         ))}
       </div>
 

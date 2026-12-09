@@ -2,7 +2,8 @@ import { tapeActivity, type ActivitySummary, type TapeActivity } from '@/lib/act
 import { NextResponse } from 'next/server';
 import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet, type TradierContract } from '@/lib/tradier';
 import { rateLimit } from '@/lib/rateLimit';
-import { equitySession, regularCloseMinutes } from '@/lib/marketData/session';
+import { etWallClock, regularCloseMinutes } from '@/lib/marketData/session';
+import { calloutSession, inCalloutSession, type CalloutSessionKind } from '@/lib/overnightSession';
 import { pickContracts } from '@/lib/optionPicks';
 import { planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
 
@@ -15,6 +16,16 @@ const POWER_START = 878; // 14:38 ET
 const POWER_EXIT = 920; // 15:20 ET
 const QUOTE_MAX_AGE_S = 90;
 const BAR_MAX_AGE_S = 180;
+// Pre-market, after-hours and overnight trade thinly: a minute can pass with no print.
+const EXT_QUOTE_MAX_AGE_S = 300;
+const EXT_BAR_MAX_AGE_S = 600;
+const SESSION_NAME: Record<CalloutSessionKind, string> = {
+  REGULAR: 'Regular session',
+  PREMARKET: 'Pre-market',
+  AFTER_HOURS: 'After hours',
+  OVERNIGHT: 'Overnight session',
+  CLOSED: 'Closed',
+};
 const CACHE_TTL_MS = 20_000;
 
 type Row = { timestamp: number; open: number; high: number; low: number; close: number; volume: number };
@@ -37,6 +48,10 @@ export interface ScanRow {
 export interface ScanReport {
   schema: 'tradevi.trade-plans.v2';
   status: 'LIVE' | 'RECAP' | 'UNAVAILABLE';
+  /** Which 23/5 stock session is scanned. */
+  session: CalloutSessionKind;
+  /** Listed stock options trade only in the regular session; outside it, plans are on the shares. */
+  optionsOpen: boolean;
   sessionDate: string | null;
   sessionLabel: string;
   message: string;
@@ -49,28 +64,49 @@ let cache: { ts: number; report: ScanReport } | null = null;
 let inflight: Promise<ScanReport> | null = null;
 
 
+const pad = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/**
+ * Scans whichever US stock session is running — regular, pre-market,
+ * after-hours or overnight (23/5). Options contracts are attached only in
+ * the regular session, when listed stock options actually trade.
+ */
 async function scan(now: Date): Promise<ScanReport> {
   const token = getToken();
-  const s = equitySession(now);
-  const live = s.session === 'REGULAR';
-  const date = live ? s.todayEt : s.lastCompletedSession;
-  const closeMin = regularCloseMinutes(date);
-  const exitMinute = closeMin - 10; // 15:50, or 12:50 on early-close days
+  const sess = calloutSession(now);
+  const regular = sess.kind === 'REGULAR';
+  const live = sess.kind !== 'CLOSED';
+  const date = sess.tradingDate;
+  const clock = etWallClock(now);
+  const closeMin = regular ? regularCloseMinutes(date) : 0;
+  const exitMinute = regular ? closeMin - 10 : sess.deadlineMinute; // 15:50 (12:50 early close); extended: session deadline
   const base = {
     schema: 'tradevi.trade-plans.v2' as const,
+    session: sess.kind,
+    optionsOpen: regular,
     sessionDate: date,
-    sessionLabel: s.label,
+    sessionLabel: SESSION_NAME[sess.kind],
     asOf: now.toISOString(),
-    source: 'Tradier 1-minute bars (regular session) and quotes',
+    source: regular ? 'Tradier 1-minute bars (regular session) and quotes' : 'Tradier 1-minute bars (extended / overnight session) and quotes',
   };
   if (!token || process.env.TRADIER_ENV === 'sandbox') {
     return { ...base, status: 'UNAVAILABLE', message: 'A production Tradier token (TRADIER_TOKEN, TRADIER_ENV=production) is required. No simulated trades are shown.', rows: [] };
   }
+  if (!live) {
+    return {
+      ...base,
+      status: 'RECAP',
+      message: 'US stocks are between sessions (weekend, holiday or the 8–9 PM ET pause). Scanning resumes when the next session opens.',
+      rows: [],
+    };
+  }
 
   const quotes = await fetchTradierQuotes(SYMBOLS);
-  const endMin = live ? s.minutesEt : closeMin;
-  const end = `${date} ${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
+  const start = `${sess.startDate} ${pad(sess.startMinute)}`;
+  const end = `${clock.ymd} ${pad(clock.minutes)}`;
   const nowSec = now.getTime() / 1000;
+  const maxQuoteAge = regular ? QUOTE_MAX_AGE_S : EXT_QUOTE_MAX_AGE_S;
+  const maxBarAge = regular ? BAR_MAX_AGE_S : EXT_BAR_MAX_AGE_S;
 
   const rows = await Promise.all(
     SYMBOLS.map(async (symbol): Promise<ScanRow> => {
@@ -90,45 +126,39 @@ async function scan(now: Date): Promise<ScanReport> {
       };
       try {
         const data = await tradierGet<{ series: { data: Row[] | Row } | null }>(
-          `/markets/timesales?symbol=${symbol}&interval=1min&start=${encodeURIComponent(date + ' 09:30')}&end=${encodeURIComponent(end)}&session_filter=open`,
+          `/markets/timesales?symbol=${symbol}&interval=1min&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&session_filter=${regular ? 'open' : 'all'}`,
           token,
         );
         const raw = data.series?.data;
         const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
         const bars: PlanBar[] = list
           .map((b) => ({ time: b.timestamp > 1e12 ? b.timestamp / 1000 : b.timestamp, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }))
-          // Completed bars only — the forming minute would repaint.
-          .filter((b) => Object.values(b).every(Number.isFinite) && b.time + 60 <= nowSec)
+          // Completed bars of this session only — the forming minute would repaint.
+          .filter((b) => Object.values(b).every(Number.isFinite) && b.time + 60 <= nowSec && inCalloutSession(b.time, sess))
           .sort((a, b) => a.time - b.time);
         if (!bars.length) {
-          row.reason = 'No session bars returned by Tradier.';
+          row.reason = `No ${SESSION_NAME[sess.kind].toLowerCase()} bars returned by Tradier yet.`;
           return row;
         }
         const lastBarAge = nowSec - (bars[bars.length - 1].time + 60);
-        row.fresh = live && quoteAge >= 0 && quoteAge <= QUOTE_MAX_AGE_S && lastBarAge <= BAR_MAX_AGE_S;
+        row.fresh = quoteAge >= 0 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
         row.tape = tapeActivity(bars);
         const both = (opts: Parameters<typeof planTrades>[2]) => sortTrades([...planTrades(bars, 'call', opts), ...planTrades(bars, 'put', opts)]);
-        row.trades = both({ exitMinute });
-        row.powerTrades = closeMin === 960 ? both({ exitMinute: POWER_EXIT, earliestSetupMinute: POWER_START }) : [];
-        if (!live) {
-          // A recap is history: nothing in it is actionable now.
-          for (const t of [...row.trades, ...row.powerTrades]) t.active = false;
-        }
-        row.reason = live
-          ? row.fresh
-            ? row.trades.some((t) => t.active)
-              ? 'Active plan — follow the entry and exit levels'
-              : 'Scanning — no open setup right now'
-            : `Data not fresh (quote ${Number.isFinite(quoteAge) ? Math.round(quoteAge) + 's' : 'missing'}, last bar ${Math.round(lastBarAge)}s old) — do not act on active plans`
-          : 'Session recap';
+        row.trades = both({ exitMinute, sessionStart: sess.startMinute });
+        row.powerTrades = regular && closeMin === 960 ? both({ exitMinute: POWER_EXIT, earliestSetupMinute: POWER_START }) : [];
+        row.reason = row.fresh
+          ? row.trades.some((t) => t.active)
+            ? 'Active plan — follow the entry and exit levels'
+            : 'Scanning — no open setup right now'
+          : `Data not fresh (quote ${Number.isFinite(quoteAge) ? Math.round(quoteAge) + 's' : 'missing'}, last bar ${Math.round(lastBarAge)}s old) — do not act on active plans`;
 
-        const activeSides = live && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => t.active).map((t) => t.side)) : new Set<string>();
+        const activeSides = regular && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => t.active).map((t) => t.side)) : new Set<string>();
         if (activeSides.size) {
           const chain = await fetchTradierOptions(symbol, { minDelta: 0.08, maxDelta: 0.7, pennyMode: true });
           if (!chain.sourceError) {
             row.activity = chain.activity ?? null;
-            if (activeSides.has('call')) row.contracts.call = pickContracts(chain.contracts, 'call', date, closeMin - s.minutesEt);
-            if (activeSides.has('put')) row.contracts.put = pickContracts(chain.contracts, 'put', date, closeMin - s.minutesEt);
+            if (activeSides.has('call')) row.contracts.call = pickContracts(chain.contracts, 'call', date, closeMin - clock.minutes);
+            if (activeSides.has('put')) row.contracts.put = pickContracts(chain.contracts, 'put', date, closeMin - clock.minutes);
           }
         }
       } catch (e) {
@@ -138,14 +168,7 @@ async function scan(now: Date): Promise<ScanReport> {
     }),
   );
 
-  return {
-    ...base,
-    status: live ? 'LIVE' : 'RECAP',
-    message: live
-      ? quotes.sourceError ?? ''
-      : `${s.label}. Showing the ${date} session as a recap — these trades are history, not live entries.`,
-    rows,
-  };
+  return { ...base, status: 'LIVE', message: quotes.sourceError ?? '', rows };
 }
 
 export async function GET(request: Request) {

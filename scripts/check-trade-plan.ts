@@ -182,6 +182,21 @@ const ok = (name: string, cond: boolean) => {
   const spike = planTrades(bars.map(mirror), 'put', opts).find((t) => t.kind === 'reversion');
   ok('15m spike + rejection → mean-reversion put (sell-stop below the candle)', !!spike && spike.entry === 101.44 && spike.stop === 101.81 && spike.target2 >= spike.footprint.vwap);
 
+  // 23/5: the same flush in the overnight session (starts 9 PM ET) and in a
+  // session that crosses midnight (starts 11:30 PM) — timing counts from the session start.
+  const shift = (b: PlanBar, min: number): PlanBar => ({ ...b, time: b.time + min * 60 });
+  const night = run.map((b) => shift(b, 690)); // 9:30 AM → 9:00 PM
+  const nightMR = planTrades(night, 'call', { exitMinute: 235, sessionStart: 1260 }).find((t) => t.kind === 'reversion');
+  ok('overnight session (9 PM start): MR setup found and runs to target', !!nightMR && nightMR.status === 'TARGET HIT' && nightMR.exitBy === '03:55 ET');
+  const midnight = run.map((b) => shift(b, 840)); // 9:30 AM → 11:30 PM, crosses midnight
+  const midMR = planTrades(midnight, 'call', { exitMinute: 235, sessionStart: 1410 }).find((t) => t.kind === 'reversion');
+  ok('session crossing midnight: no false time exit, MR still hits target', !!midMR && midMR.status === 'TARGET HIT');
+  ok('extended sessions skip the 9:30 opening-range rule', !planTrades(night, 'call', { exitMinute: 235, sessionStart: 1260 }).some((t) => t.strategy === 'Opening range breakout'));
+  const mrAt = (shiftMin: number) =>
+    planTrades(bars.map((b) => shift(b, 690 + shiftMin)), 'call', { exitMinute: 235, sessionStart: 1260 }).some((t) => t.kind === 'reversion');
+  ok('overnight: candle closing 3:30 AM → setup', mrAt(345));
+  ok('overnight: candle closing 3:45 AM (last 10 min before 3:55 deadline) → no new entry', !mrAt(360));
+
   // Stretched but closed on its low (no rejection) → no setup.
   const weak = bars.slice(0, 44);
   weak.push(bar(44, { open: 98.4, c: 98.2, high: 98.42, low: 98.18, volume: 1500 }));
