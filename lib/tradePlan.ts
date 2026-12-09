@@ -83,6 +83,14 @@ export interface PlannedTrade {
 export interface PlanOptions {
   /** ET minute-of-day an open trade is closed at (950 = 15:50). */
   exitMinute: number;
+  /**
+   * ET minute-of-day the session starts (default 570 = 9:30). Pre-market is
+   * 240, after-hours the regular close, overnight 1260 (9 PM, crosses
+   * midnight). All timing rules count minutes from this point.
+   */
+  sessionStart?: number;
+  /** Opening-range breakout; only meaningful after the 9:30 open (default true). */
+  openingRange?: boolean;
   /** Ignore setups formed before this ET minute (e.g. 878 for Power Hour). */
   earliestSetupMinute?: number;
   /** Bars a pending setup waits for its trigger before expiring. */
@@ -97,6 +105,8 @@ export function etMinute(sec: number): number {
   const p = Object.fromEntries(ET_FMT.formatToParts(new Date(sec * 1000)).map((x) => [x.type, x.value]));
   return Number(p.hour) * 60 + Number(p.minute);
 }
+/** Minutes since the session start, wrapping midnight (overnight session). */
+const rel = (sec: number, start: number) => (etMinute(sec) - start + 1440) % 1440;
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const closeIso = (b: PlanBar) => new Date((b.time + 60) * 1000).toISOString();
 
@@ -143,13 +153,15 @@ export const MR_BAND_SD = 2;
  * the VWAP / σ known at its close. Needs 3 completed candles (9:30–10:15)
  * so the bands mean something.
  */
-function detectReversion(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], sds: number[], medVol: number): Candidate | null {
-  const end = etMinute(bars[i].time) + 1 - OPEN_MIN; // minutes since the open at this bar's close
+function detectReversion(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], sds: number[], medVol: number, start = OPEN_MIN): Candidate | null {
+  const end = rel(bars[i].time, start) + 1; // minutes since the session start at this bar's close
   if (end < MR_CANDLE_MIN * 3 || end % MR_CANDLE_MIN !== 0) return null;
-  const startMin = OPEN_MIN + end - MR_CANDLE_MIN;
+  const candleStart = end - MR_CANDLE_MIN;
+  const startMin = (start + candleStart) % 1440;
   const candle: PlanBar[] = [];
-  for (let k = i; k >= 0 && etMinute(bars[k].time) >= startMin; k--) candle.unshift(bars[k]);
-  if (candle.length < 10) return null; // too many missing minutes to trust the candle
+  for (let k = i; k >= 0 && rel(bars[k].time, start) >= candleStart; k--) candle.unshift(bars[k]);
+  // Extended sessions trade thinly: minutes with no trade print no bar.
+  if (candle.length < 8) return null; // too many missing minutes to trust the candle
   const open = candle[0].open;
   const close = candle[candle.length - 1].close;
   const high = Math.max(...candle.map((b) => b.high));
@@ -217,7 +229,7 @@ function et15(startMin: number): string {
 }
 
 /** Detect a setup on bar i using bars[0..i] only. */
-function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], medVol: number): Candidate | null {
+function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], medVol: number, start = OPEN_MIN, openingRange = true): Candidate | null {
   const up = side === 'call';
   const sign = up ? 1 : -1;
   const last = bars[i];
@@ -282,7 +294,7 @@ function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], med
   // ── Structure strategies (retest entries) ──
   const directional = up ? last.close > last.open : last.close < last.open;
   if (!directional) return null;
-  const opening = bars.filter((b) => etMinute(b.time) < OPEN_MIN + 15);
+  const opening = openingRange ? bars.filter((b) => rel(b.time, start) < 15) : [];
   if (opening.length >= 10 && i >= opening.length) {
     const orLevel = up ? Math.max(...opening.map((b) => b.high)) : Math.min(...opening.map((b) => b.low));
     if (sign * (last.close - orLevel) > 0 && sign * (prev.close - orLevel) <= 0) {
@@ -334,7 +346,13 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
   const up = side === 'call';
   const sign = up ? 1 : -1;
   const maxWait = opts.maxBarsToEntry ?? 20;
-  const lastEntryMinute = opts.exitMinute - 10;
+  const start = opts.sessionStart ?? OPEN_MIN;
+  const openingRange = opts.openingRange ?? start === OPEN_MIN;
+  // Everything below is in minutes since the session start, so an overnight
+  // session that crosses midnight compares correctly.
+  const exitRel = (opts.exitMinute - start + 1440) % 1440;
+  const lastEntryMinute = exitRel - 10;
+  const earliestRel = opts.earliestSetupMinute === undefined ? undefined : (opts.earliestSetupMinute - start + 1440) % 1440;
 
   // Cumulative VWAP and volume-weighted standard deviation up to and including each bar.
   const vwaps: number[] = [];
@@ -377,7 +395,7 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
 
   for (let i = 15; i < bars.length; i++) {
     const b = bars[i];
-    const minute = etMinute(b.time);
+    const minute = rel(b.time, start);
     iNow = i;
 
     if (open) {
@@ -431,7 +449,7 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
             t.status = 'T1 HIT';
             t.events.push({ type: 'T1', at: closeIso(b), price: t.target1, note: 'Target 1 — take half, stop to breakeven' });
           }
-          if (minute >= opts.exitMinute) {
+          if (minute >= exitRel) {
             close(o, 'TIME EXIT', 'TIME EXIT', b, b.close, `Closed at ${hhmm(opts.exitMinute)} ET time exit`);
             open = null;
           }
@@ -441,12 +459,13 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
       continue;
     }
 
-    if (minute >= lastEntryMinute) continue;
-    if (opts.earliestSetupMinute !== undefined && minute < opts.earliestSetupMinute) continue;
+    // A setup needs at least one more minute to trigger before the entry window shuts.
+    if (minute + 1 >= lastEntryMinute) continue;
+    if (earliestRel !== undefined && minute < earliestRel) continue;
 
     const medVol = median(bars.slice(5, i).map((x) => x.volume));
-    const mr = detectReversion(bars, i, side, vwaps, sds, medVol);
-    const c = mr && (cooldownUntil.get(mr.strategy) ?? -1) <= i ? mr : detect(bars, i, side, vwaps, medVol);
+    const mr = detectReversion(bars, i, side, vwaps, sds, medVol, start);
+    const c = mr && (cooldownUntil.get(mr.strategy) ?? -1) <= i ? mr : detect(bars, i, side, vwaps, medVol, start, openingRange);
     if (!c || (cooldownUntil.get(c.strategy) ?? -1) > i) continue;
     const entry = ROUND(c.entry);
     const stop = ROUND(c.stop);
