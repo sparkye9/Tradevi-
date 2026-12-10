@@ -1,15 +1,31 @@
 import type { TradierContract } from './tradier';
 
+/** Lowest |delta| shown. Below 0.20 a contract is far out of the money and mostly decays. */
+export const MIN_PICK_DELTA = 0.2;
+
 /**
- * Liquid contracts for one side, for every budget from $5 up. Cheap
- * contracts are further out of the money (lower delta) or expire sooner, so
- * the range runs from delta 0.08 (below that is a lottery ticket) to 0.70.
- * Same-day expirations are kept only while at least an hour of the session
- * remains. Liquidity: two-sided market, volume and open interest, and a
- * spread no wider than 25% of the ask (or 5 cents). The page picks the
- * highest-delta contract that fits the user's budget.
+ * Liquid contracts for one side, highest delta first. Range: |delta|
+ * MIN_PICK_DELTA–0.70. Same-day expirations are kept only while at least an
+ * hour of the session remains. Liquidity: two-sided market, volume ≥ 50,
+ * open interest ≥ 100, spread no wider than 25% of the ask (or 5 cents).
+ *
+ * Freshness: when `fresh` is given, the bid AND ask must each carry a
+ * provider timestamp no older than `fresh.maxAgeSec` — a contract with a
+ * missing or old quote time is dropped, never shown as current.
  */
-export function pickContracts(all: TradierContract[], side: 'call' | 'put', today: string, minutesToClose: number): TradierContract[] {
+export function pickContracts(
+  all: TradierContract[],
+  side: 'call' | 'put',
+  today: string,
+  minutesToClose: number,
+  fresh?: { now: Date; maxAgeSec: number },
+): TradierContract[] {
+  const recent = (iso: string | null | undefined) => {
+    if (!fresh) return true;
+    if (!iso) return false;
+    const age = (fresh.now.getTime() - Date.parse(iso)) / 1000;
+    return Number.isFinite(age) && age >= -5 && age <= fresh.maxAgeSec;
+  };
   return all
     .filter(
       (c) =>
@@ -21,23 +37,18 @@ export function pickContracts(all: TradierContract[], side: 'call' | 'put', toda
         c.ask >= 0.05 &&
         c.ask - c.bid <= Math.max(0.05, c.ask * 0.25) &&
         c.delta != null &&
-        Math.abs(c.delta) >= 0.08 &&
+        Math.abs(c.delta) >= MIN_PICK_DELTA &&
         Math.abs(c.delta) <= 0.7 &&
         (c.volume ?? 0) >= 50 &&
         (c.openInterest ?? 0) >= 100 &&
+        recent(c.bidTime) &&
+        recent(c.askTime) &&
         (c.expiration > today || (c.expiration === today && minutesToClose >= 60)),
     )
     .sort((a, b) => Math.abs(b.delta!) - Math.abs(a.delta!) || a.ask! - a.bid! - (b.ask! - b.bid!))
     .slice(0, 40);
 }
 
-/**
- * The contract to show for a budget: the highest-delta liquid contract whose
- * ask × 100 fits. Higher delta moves more with the stock, so it is the best
- * use of the money. A same-day expiration (`today`, YYYY-MM-DD ET) is used
- * only when nothing with more time fits — it loses value fastest.
- * Input must be sorted by pickContracts.
- */
 export function contractForBudget(contracts: readonly TradierContract[], budget: number, today?: string): TradierContract | null {
   // Round to cents: 0.1 * 100 is 10.000000000000002 in floating point.
   const fits = (c: TradierContract) => c.ask != null && Math.round(c.ask * 10000) / 100 <= budget;
