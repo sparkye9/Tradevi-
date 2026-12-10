@@ -58,9 +58,23 @@ export function calloutSession(now=new Date()):CalloutSession {
  if(m>=close&&m<postEnd) return s('AFTER_HOURS',close,postEnd,postEnd-5);
  return closed;
 }
+/**
+ * Blue Ocean ATS (BOATS) prints from 8 PM ET. With a BOATS feed (Tiingo), the
+ * overnight session starts at 8 PM instead of 9 PM; otherwise identical to
+ * calloutSession. Only the Calls / Puts scanner uses this.
+ */
+export function boatsCalloutSession(now=new Date()):CalloutSession {
+ const s=calloutSession(now);
+ if(s.kind==='OVERNIGHT') return {...s,startMinute:1200};
+ const {ymd,minutes:m}=etWallClock(now), next=shift(ymd,1);
+ const known=ymd>='2025-01-01'&&next<='2028-12-31';
+ if(s.kind==='CLOSED'&&known&&ymd>=LAUNCH&&m>=1200&&m<1260&&isEquityTradingDay(next))
+  return {kind:'OVERNIGHT',tradingDate:next,startDate:ymd,startMinute:1200,endMinute:240,deadlineMinute:235};
+ return s;
+}
 export function inCalloutSession(seconds:number,s:CalloutSession) {
  if(s.kind==='CLOSED') return false;
- if(s.kind==='OVERNIGHT') return inResearchSession(seconds,{kind:'OVERNIGHT',tradingDate:s.tradingDate,startDate:s.startDate,startMinute:1260,endMinute:240});
  const {ymd,minutes:m}=etWallClock(new Date(seconds*1000));
+ if(s.kind==='OVERNIGHT') return (ymd===s.startDate&&m>=s.startMinute)||(ymd===s.tradingDate&&m<240);
  return ymd===s.startDate&&m>=s.startMinute&&m<s.endMinute;
 }

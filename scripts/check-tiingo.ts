@@ -4,7 +4,8 @@
  * and a missing BOATS entitlement becomes a clear reason, not empty data.
  * Run: npx tsx scripts/check-tiingo.ts
  */
-import { HOURLY_BUDGET, PAUSE_MS, addDays, fetchTiingoOvernightBars, tiingoBarsUrl, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey } from '../lib/marketData/tiingo';
+import { boatsCalloutSession, calloutSession, inCalloutSession } from '../lib/overnightSession';
+import { HOURLY_BUDGET, PAUSE_MS, TIINGO_REFRESH_S, TIINGO_SYMBOLS, addDays, fetchTiingoOvernightBars, tiingoBarsUrl, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey } from '../lib/marketData/tiingo';
 
 let failed = 0;
 function check(name: string, cond: boolean, extra?: unknown) {
@@ -102,7 +103,9 @@ async function main() {
   check('over budget → no bars + reason, no request', over.bars.length === 0 && /budget/.test(over.error ?? '') && calls === HOURLY_BUDGET);
   const next = await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H + 60 * 60_000);
   check('budget resets at the next hour', next.error === null && calls === HOURLY_BUDGET + 1);
-  check('4 tickers every 6 minutes fits the budget', 4 * (60 / 6) <= HOURLY_BUDGET);
+  const scansPerClockHour = Math.ceil(3600 / TIINGO_REFRESH_S);
+  check(`${TIINGO_SYMBOLS.length} tickers every ${TIINGO_REFRESH_S / 60} min fits the budget in any clock hour`, TIINGO_SYMBOLS.length * scansPerClockHour <= HOURLY_BUDGET, TIINGO_SYMBOLS.length * scansPerClockHour);
+  check('overnight tickers', TIINGO_SYMBOLS.join() === 'SPY,QQQ,IWM,IBIT,NVDA,TSLA');
 
   resetTiingoGuards();
   calls = 0;
@@ -131,6 +134,26 @@ async function main() {
   check('a 5xx does not pause (transient)', calls === 2);
   resetTiingoGuards();
   globalThis.fetch = realFetch;
+
+  // ── 8 PM start with BOATS (ET = UTC-5 in December) ──
+  const bs = (iso: string) => boatsCalloutSession(new Date(iso));
+  const wed830 = bs('2026-12-10T01:30:00Z'); // Wed Dec 9, 8:30 PM ET
+  check('BOATS: Wed 8:30 PM ET is overnight for Thu', wed830.kind === 'OVERNIGHT' && wed830.tradingDate === '2026-12-10' && wed830.startDate === '2026-12-09' && wed830.startMinute === 1200);
+  check('without BOATS, 8:30 PM stays the pause', calloutSession(new Date('2026-12-10T01:30:00Z')).kind === 'CLOSED');
+  const wed10 = bs('2026-12-10T03:00:00Z');
+  check('BOATS: 10 PM session starts at 8 PM', wed10.kind === 'OVERNIGHT' && wed10.startMinute === 1200 && wed10.deadlineMinute === 235);
+  check('without BOATS, 10 PM session still starts at 9 PM', calloutSession(new Date('2026-12-10T03:00:00Z')).startMinute === 1260);
+  const thu2am = bs('2026-12-10T07:00:00Z');
+  check('BOATS: 2 AM keeps the 8 PM start of the night before', thu2am.kind === 'OVERNIGHT' && thu2am.startDate === '2026-12-09' && thu2am.startMinute === 1200);
+  check('BOATS: Wed 7:59 PM is still after-hours', bs('2026-12-10T00:59:00Z').kind === 'AFTER_HOURS');
+  check('BOATS: Fri 8:30 PM closed (no Saturday session)', bs('2026-12-12T01:30:00Z').kind === 'CLOSED');
+  check('BOATS: Sun 8:30 PM opens the week', bs('2026-12-14T01:30:00Z').kind === 'OVERNIGHT');
+  check('BOATS: 4:30 AM is pre-market', bs('2026-12-10T09:30:00Z').kind === 'PREMARKET');
+  const sec = (iso: string) => Date.parse(iso) / 1000;
+  check('BOATS session includes the 8:05 PM bar', inCalloutSession(sec('2026-12-10T01:05:00Z'), wed10));
+  check('BOATS session includes the 3:59 AM bar', inCalloutSession(sec('2026-12-10T08:59:00Z'), wed10));
+  check('BOATS session excludes 7:59 PM and 4:00 AM', !inCalloutSession(sec('2026-12-10T00:59:00Z'), wed10) && !inCalloutSession(sec('2026-12-10T09:00:00Z'), wed10));
+  check('plain overnight session still excludes the 8:05 PM bar', !inCalloutSession(sec('2026-12-10T01:05:00Z'), calloutSession(new Date('2026-12-10T03:00:00Z'))));
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
