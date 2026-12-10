@@ -8,7 +8,7 @@ import { MIN_PICK_DELTA, pickContracts } from '@/lib/optionPicks';
 import { REGISTRY } from '@/lib/overnightSwing/hours';
 import { OVERNIGHT_EXIT_MINUTE, PREMARKET_SCAN_START, scanPaused } from '@/lib/scanHours';
 import { TIINGO_REFRESH_S, TIINGO_SYMBOLS, fetchTiingoOvernightBars, tiingoKey } from '@/lib/marketData/tiingo';
-import { planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
+import { LIVE_PLAN, planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -194,7 +194,11 @@ async function scan(now: Date): Promise<ScanReport> {
         }
         row.fresh = quoteAge >= 0 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
         row.tape = tapeActivity(bars);
-        const both = (opts: Parameters<typeof planTrades>[2]) => sortTrades([...planTrades(bars, 'call', opts), ...planTrades(bars, 'put', opts)]);
+        // Backtested live rule set (see LIVE_PLAN) for every session, Power Hour included.
+        const both = (opts: Parameters<typeof planTrades>[2]) => {
+          const o = { ...LIVE_PLAN, ...opts };
+          return sortTrades([...planTrades(bars, 'call', o), ...planTrades(bars, 'put', o)]);
+        };
         row.trades = both({ exitMinute, sessionStart: sess.startMinute, earliestSetupMinute });
         row.powerTrades = regular && closeMin === 960 ? both({ exitMinute: POWER_EXIT, earliestSetupMinute: POWER_START }) : [];
         row.reason = row.fresh
