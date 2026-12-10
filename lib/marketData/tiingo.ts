@@ -157,3 +157,82 @@ export async function fetchTiingoOvernightBars(
     };
   }
 }
+
+/** One budgeted Tiingo GET. Shares the hourly budget and the 401/403/429 pause with the overnight scanner. */
+export async function tiingoGetJson(
+  path: string,
+  key: string,
+  nowMs = Date.now(),
+): Promise<{ json: unknown; error: null; status: number } | { json: null; error: string; status: number | null }> {
+  const blocked = spend(nowMs);
+  if (blocked) return { json: null, error: blocked, status: null };
+  try {
+    const res = await fetch(BASE + path, {
+      headers: { Authorization: `Token ${key}`, Accept: 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      const error = tiingoErrorText(res.status, text);
+      if (res.status === 401 || res.status === 403 || res.status === 429) paused = { until: nowMs + PAUSE_MS, reason: error };
+      return { json: null, error, status: res.status };
+    }
+    try {
+      return { json: JSON.parse(text), error: null, status: res.status };
+    } catch {
+      return { json: null, error: 'Tiingo returned an unreadable response.', status: res.status };
+    }
+  } catch (e) {
+    return { json: null, error: e instanceof Error && e.name === 'TimeoutError' ? 'Tiingo timed out.' : 'Tiingo unavailable.', status: null };
+  }
+}
+
+export interface BoatsSnapshot {
+  ticker: string;
+  last: number | null;
+  lastSaleTimestamp: string | null;
+  bid: number | null;
+  ask: number | null;
+  quoteTimestamp: string | null;
+  prevClose: number | null;
+  prevDate: string | null;
+  volume: number | null;
+}
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+
+export function parseBoatsSnapshots(json: unknown): BoatsSnapshot[] {
+  if (!Array.isArray(json)) return [];
+  return json
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && typeof (r as { ticker?: unknown }).ticker === 'string')
+    .map((r) => ({
+      ticker: String(r.ticker).toUpperCase(),
+      last: num(r.last),
+      lastSaleTimestamp: str(r.lastSaleTimestamp),
+      bid: num(r.bidPrice),
+      ask: num(r.askPrice),
+      quoteTimestamp: str(r.quoteTimestamp),
+      prevClose: num(r.prevClose),
+      prevDate: str(r.prevDate),
+      volume: num(r.volume),
+    }));
+}
+
+/**
+ * Blue Ocean ATS (BOATS) top-of-book + last sale for MANY tickers in ONE
+ * request (`/boats/?tickers=a,b,c`) — one unit of the hourly budget, however
+ * many symbols. Underlying (stock/ETF) prices only: BOATS carries no options.
+ */
+export async function fetchBoatsSnapshots(symbols: string[], key: string, nowMs = Date.now()): Promise<{ snapshots: BoatsSnapshot[]; error: string | null }> {
+  const r = await tiingoGetJson(`/boats/?tickers=${symbols.map((s) => encodeURIComponent(s.toLowerCase())).join(',')}`, key, nowMs);
+  return r.error ? { snapshots: [], error: r.error } : { snapshots: parseBoatsSnapshots(r.json), error: null };
+}
+
+/** Crypto 5-minute bars (e.g. btcusd) from startDate (UTC date). One budgeted request. */
+export async function fetchCryptoBars(ticker: string, startDate: string, key: string, nowMs = Date.now()): Promise<{ bars: PlanBar[]; error: string | null }> {
+  const r = await tiingoGetJson(`/tiingo/crypto/prices?tickers=${encodeURIComponent(ticker)}&startDate=${startDate}&resampleFreq=5min`, key, nowMs);
+  if (r.error) return { bars: [], error: r.error };
+  const data = Array.isArray(r.json) ? (r.json[0] as { priceData?: unknown } | undefined)?.priceData : null;
+  return { bars: parseTiingoBars(data ?? []), error: null };
+}

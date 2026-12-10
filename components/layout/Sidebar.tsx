@@ -1,20 +1,21 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Crosshair, TrendingUp, TrendingDown, Timer, ShieldAlert, Terminal } from 'lucide-react';
+import { Crosshair, TrendingUp, TrendingDown, Timer, Moon, ShieldAlert, Terminal } from 'lucide-react';
 
 const items = [
   { href:'/premarket-sniper', label:'Pre-Market Sniper', short:'Sniper', icon:Crosshair, paths:['/premarket','/premarket-callouts'] },
   { href:'/calls', label:'Calls', short:'Calls', icon:TrendingUp, paths:[] },
   { href:'/puts', label:'Puts', short:'Puts', icon:TrendingDown, paths:[] },
   { href:'/power-hour', label:'Power Hour', short:'Power', icon:Timer, paths:[] },
+  { href:'/overnight-swing', label:'Overnight Swing', short:'Night', icon:Moon, paths:[] },
   { href:'/crash-intelligence', label:'Crash', short:'Crash', icon:ShieldAlert, paths:['/put-hunter','/crash-setups','/crash-guide','/crash-simulator','/small-account'] },
   { href:'/command-center', label:'Command', short:'Command', icon:Terminal, paths:['/','/settings','/journal','/risk','/calendar','/prop-firms'] },
 ];
 export default function Sidebar({mobile=false}:{mobile?:boolean}) {
   const path=usePathname();
   const active=(item:typeof items[number])=>path===item.href||item.paths.includes(path);
-  if(mobile)return <nav aria-label="Primary navigation" className="fixed bottom-0 inset-x-0 z-40 md:hidden grid grid-cols-6 bg-[#080A10] border-t border-tv-border">
+  if(mobile)return <nav aria-label="Primary navigation" className="fixed bottom-0 inset-x-0 z-40 md:hidden grid grid-cols-7 bg-[#080A10] border-t border-tv-border">
     {items.map(item=><Link key={item.href} href={item.href} aria-current={active(item)?'page':undefined} className={'flex flex-col items-center justify-center gap-1 py-3 text-[10px] '+(active(item)?'text-tv-purple':'text-gray-400')}><item.icon size={19}/>{item.short}</Link>)}
   </nav>;
   return <aside className="sticky top-0 h-screen w-52 shrink-0 bg-[#080A10] border-r border-tv-border flex flex-col p-4">

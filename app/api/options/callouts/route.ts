@@ -4,7 +4,8 @@ import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet, type Tra
 import { rateLimit } from '@/lib/rateLimit';
 import { etWallClock, regularCloseMinutes } from '@/lib/marketData/session';
 import { boatsCalloutSession, calloutSession, inCalloutSession, type CalloutSessionKind } from '@/lib/overnightSession';
-import { pickContracts } from '@/lib/optionPicks';
+import { MIN_PICK_DELTA, pickContracts } from '@/lib/optionPicks';
+import { REGISTRY } from '@/lib/overnightSwing/hours';
 import { OVERNIGHT_EXIT_MINUTE, PREMARKET_SCAN_START, scanPaused } from '@/lib/scanHours';
 import { TIINGO_REFRESH_S, TIINGO_SYMBOLS, fetchTiingoOvernightBars, tiingoKey } from '@/lib/marketData/tiingo';
 import { planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
@@ -43,8 +44,10 @@ export interface ScanRow {
   activity: ActivitySummary | null;
   trades: PlannedTrade[];
   powerTrades: PlannedTrade[];
-  /** Liquid contracts (delta 0.08–0.70) for sides with an active trade, highest delta first. Budget is applied by the page. */
+  /** Liquid contracts (|delta| 0.20–0.70, fresh bid/ask timestamps) for sides with an active trade, highest delta first. Budget is applied by the page. */
   contracts: { call: TradierContract[]; put: TradierContract[] };
+  /** Options tradable for this symbol right now (regular session, or the 7:30–9:25 ET extended options session for broker-eligible symbols). */
+  optionsOpen?: boolean;
 }
 
 export interface ScanReport {
@@ -74,8 +77,10 @@ const pad = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${Str
 
 /**
  * Scans whichever US stock session is running — regular, pre-market,
- * after-hours or overnight (23/5). Options contracts are attached only in
- * the regular session, when listed stock options actually trade.
+ * after-hours or overnight (23/5). Options contracts are attached in the
+ * regular session and, for underlyings Robinhood flags as extended-hours
+ * options eligible, in the 7:30–9:25 AM ET extended options session — always
+ * behind a per-quote bid/ask freshness gate.
  */
 async function scan(now: Date): Promise<ScanReport> {
   const token = getToken();
@@ -132,6 +137,9 @@ async function scan(now: Date): Promise<ScanReport> {
   const maxQuoteAge = regular ? QUOTE_MAX_AGE_S : EXT_QUOTE_MAX_AGE_S;
   const maxBarAge = regular ? BAR_MAX_AGE_S : EXT_BAR_MAX_AGE_S;
 
+  // Extended options session (7:30–9:25 ET) for broker-eligible underlyings only.
+  const extOptions = sess.kind === 'PREMARKET' && clock.minutes >= 450 && clock.minutes < 565;
+  const optionsCloseMin = regular ? closeMin : 565;
   const rows = await Promise.all(
     symbols.map(async (symbol): Promise<ScanRow> => {
       const q = quotes.quotes.find((x) => x.symbol === symbol);
@@ -147,6 +155,7 @@ async function scan(now: Date): Promise<ScanReport> {
         trades: [],
         powerTrades: [],
         contracts: { call: [], put: [] },
+        optionsOpen: regular || (extOptions && !!REGISTRY[symbol]?.extendedHours),
       };
       try {
         const provider = tiingo ? 'Tiingo BOATS' : 'Tradier';
@@ -194,13 +203,15 @@ async function scan(now: Date): Promise<ScanReport> {
             : 'Scanning — no open setup right now'
           : `Data not fresh (quote ${Number.isFinite(quoteAge) ? Math.round(quoteAge) + 's' : 'missing'}, last bar ${Math.round(lastBarAge)}s old) — do not act on active plans`;
 
-        const activeSides = regular && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => t.active).map((t) => t.side)) : new Set<string>();
+        const activeSides = row.optionsOpen && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => t.active).map((t) => t.side)) : new Set<string>();
         if (activeSides.size) {
-          const chain = await fetchTradierOptions(symbol, { minDelta: 0.08, maxDelta: 0.7, pennyMode: true });
+          const chain = await fetchTradierOptions(symbol, { minDelta: MIN_PICK_DELTA, maxDelta: 0.7, pennyMode: true });
           if (!chain.sourceError) {
             row.activity = chain.activity ?? null;
-            if (activeSides.has('call')) row.contracts.call = pickContracts(chain.contracts, 'call', date, closeMin - clock.minutes);
-            if (activeSides.has('put')) row.contracts.put = pickContracts(chain.contracts, 'put', date, closeMin - clock.minutes);
+            // Each contract's bid and ask must be timestamped within 2 min (5 min in the thinner extended session).
+            const fresh = { now, maxAgeSec: regular ? 120 : 300 };
+            if (activeSides.has('call')) row.contracts.call = pickContracts(chain.contracts, 'call', date, optionsCloseMin - clock.minutes, fresh);
+            if (activeSides.has('put')) row.contracts.put = pickContracts(chain.contracts, 'put', date, optionsCloseMin - clock.minutes, fresh);
           }
         }
       } catch (e) {

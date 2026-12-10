@@ -17,6 +17,9 @@ export interface TradierContract {
   bid: number | null;
   ask: number | null;
   greeksUpdated: string; // ISO
+  /** Time of the current bid / ask (ISO, from Tradier bid_date / ask_date), null when not reported. */
+  bidTime?: string | null;
+  askTime?: string | null;
 }
 
 export interface TradierOptionsResult {
@@ -30,9 +33,9 @@ export interface TradierOptionsResult {
 export interface TradierOptionsFilter {
   minDelta?: number;   // abs delta lower bound (default 0.20)
   maxDelta?: number;   // abs delta upper bound (default 0.70)
-  minMid?: number;     // min mid price per share (default none)
-  maxMid?: number;     // max mid price per share (default none)
-  pennyMode?: boolean; // relax volume/OI, fetch 2 nearest expirations
+  minAsk?: number;     // min ASK per share (default none) — affordability is decided by what you pay
+  maxAsk?: number;     // max ASK per share (default none)
+  pennyMode?: boolean; // relax volume/OI, fetch the nearest PENNY_EXPIRATIONS expirations
 }
 
 export interface TradierQuote {
@@ -93,6 +96,12 @@ export type OptionRow = {
   ask: number;
   volume: number;
   open_interest: number;
+  /** Epoch ms of the current bid / ask / last trade. */
+  bid_date?: number | null;
+  ask_date?: number | null;
+  trade_date?: number | null;
+  last?: number | null;
+  underlying?: string;
   greeks?: {
     delta?: number;
     gamma?: number;
@@ -113,6 +122,64 @@ export async function fetchChain(symbol: string, expiration: string, token: stri
   const raw=chainData.options?.option;
   return Array.isArray(raw)?raw:raw?[raw]:[];
 }
+
+const epochIso = (ms: number | null | undefined) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : null);
+
+/** Open (unexpired) expirations for a symbol, ascending. */
+export async function fetchExpirations(symbol: string, token: string, now = new Date()): Promise<string[]> {
+  const expData = await tradierGet<{ expirations: { date: string[] | string } | null }>(
+    `/markets/options/expirations?symbol=${encodeURIComponent(symbol)}`,
+    token,
+  );
+  const raw = expData.expirations?.date;
+  return liveExpirations((Array.isArray(raw) ? raw : raw ? [raw] : []).slice().sort(), now);
+}
+
+/** Calendar days between two YYYY-MM-DD dates. */
+function dte(from: string, to: string): number {
+  const t = (s: string) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+  return Math.round((t(to) - t(from)) / 86_400_000);
+}
+
+export interface ChainRangeResult {
+  rows: OptionRow[];
+  /** Expirations requested (within the DTE range). */
+  expirations: string[];
+  /** Expirations whose chain request failed. */
+  failed: { expiration: string; error: string }[];
+  error?: string;
+}
+
+/**
+ * Chains for EVERY open expiration whose days-to-expiration from `today`
+ * falls in [minDte, maxDte] and that is after `notBefore` (if given), capped
+ * at `maxExpirations` nearest. Requests run in parallel; a failed
+ * expiration is reported, never silently dropped.
+ */
+export async function fetchChainsInRange(
+  symbol: string,
+  opts: { today: string; minDte: number; maxDte: number; notBefore?: string; maxExpirations?: number; now?: Date },
+): Promise<ChainRangeResult> {
+  const token = getToken();
+  if (!token) return { rows: [], expirations: [], failed: [], error: 'Tradier not connected (TRADIER_TOKEN missing)' };
+  let all: string[];
+  try {
+    all = await fetchExpirations(symbol, token, opts.now);
+  } catch (e) {
+    return { rows: [], expirations: [], failed: [], error: `Tradier expirations failed: ${String(e)}` };
+  }
+  const expirations = all
+    .filter((e) => dte(opts.today, e) >= opts.minDte && dte(opts.today, e) <= opts.maxDte && (!opts.notBefore || e > opts.notBefore))
+    .slice(0, opts.maxExpirations ?? 6);
+  const settled = await Promise.allSettled(expirations.map((e) => fetchChain(symbol, e, token)));
+  const rows: OptionRow[] = [];
+  const failed: ChainRangeResult['failed'] = [];
+  settled.forEach((r, i) => (r.status === 'fulfilled' ? rows.push(...r.value) : failed.push({ expiration: expirations[i], error: String(r.reason) })));
+  return { rows, expirations, failed, error: expirations.length && failed.length === expirations.length ? 'All chain requests failed' : undefined };
+}
+
+/** Nearest expirations fetched in penny mode. */
+export const PENNY_EXPIRATIONS = 3;
 
 export async function fetchTradierOptions(
   symbol: string,
@@ -156,8 +223,11 @@ export async function fetchTradierOptions(
     };
   }
 
-  // Penny mode: fetch nearest 2 expirations to find more cheap OTM options
-  const expirationsToFetch = filter?.pennyMode ? expirations.slice(0, 2) : [expirations[0]];
+  // Penny mode: the nearest PENNY_EXPIRATIONS expirations within 14 calendar days (cheap contracts
+  // often sit one or two weeklies out); otherwise the nearest expiration only.
+  const todayEt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const near = expirations.filter((e) => dte(todayEt, e) <= 14);
+  const expirationsToFetch = filter?.pennyMode ? (near.length ? near : expirations).slice(0, PENNY_EXPIRATIONS) : [expirations[0]];
 
   // Fetch the expirations in parallel — serial requests made every scan slow.
   const settled = await Promise.allSettled(expirationsToFetch.map((exp) => fetchChain(symbol, exp, token)));
@@ -188,14 +258,16 @@ export async function fetchTradierOptions(
     if (delta === null) continue;
     const absDelta = Math.abs(delta);
     if (absDelta < minDelta || absDelta > maxDelta) continue;
-    if (volume !== null && volume < minVol) continue;
-    if (oi !== null && oi < minOI) continue;
+    // Missing liquidity data is a rejection, not a pass.
+    if (volume === null || volume < minVol) continue;
+    if (oi === null || oi < minOI) continue;
 
-    if (filter?.minMid !== undefined || filter?.maxMid !== undefined) {
-      const mid = opt.bid !== null && opt.ask !== null ? (opt.bid + opt.ask) / 2 : null;
-      if (mid === null) continue;
-      if (filter.minMid !== undefined && mid < filter.minMid) continue;
-      if (filter.maxMid !== undefined && mid > filter.maxMid) continue;
+    if (filter?.minAsk !== undefined || filter?.maxAsk !== undefined) {
+      // Price filters use the ASK — what a buyer actually pays — never the mid.
+      const ask = opt.ask ?? null;
+      if (ask === null || !(opt.bid > 0)) continue;
+      if (filter.minAsk !== undefined && ask < filter.minAsk) continue;
+      if (filter.maxAsk !== undefined && ask > filter.maxAsk) continue;
     }
 
     contracts.push({
@@ -213,6 +285,8 @@ export async function fetchTradierOptions(
       bid: opt.bid ?? null,
       ask: opt.ask ?? null,
       greeksUpdated: opt.greeks?.updated_at ?? now,
+      bidTime: epochIso(opt.bid_date),
+      askTime: epochIso(opt.ask_date),
     });
   }
 

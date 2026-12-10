@@ -121,6 +121,8 @@ function TradeCard({
   const c = t.active ? contractForBudget(row.contracts[t.side], budget, today) : null;
   const cheapest = cheapestCost(row.contracts[t.side]);
   const stale = live && t.active && !row.fresh;
+  // Per-row options window (e.g. the 7:30–9:25 ET extended options session for eligible ETFs).
+  optionsOpen = row.optionsOpen ?? optionsOpen;
   return (
     <article className="card space-y-4 min-w-0">
       <div className="flex justify-between items-start gap-2">
