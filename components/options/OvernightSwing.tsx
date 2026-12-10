@@ -215,6 +215,7 @@ function PositionMonitor({ pos, onClear }: { pos: StoredPosition; onClear: () =>
       invalidation: String(pos.invalidation),
       ...(pos.target != null ? { target: String(pos.target) } : {}),
       ...(pos.iv != null ? { iv: String(pos.iv) } : {}),
+      enteredAt: pos.recordedAt,
     });
     try {
       const ctl = new AbortController();
