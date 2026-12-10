@@ -3,9 +3,9 @@ import { NextResponse } from 'next/server';
 import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet, type TradierContract } from '@/lib/tradier';
 import { rateLimit } from '@/lib/rateLimit';
 import { etWallClock, regularCloseMinutes } from '@/lib/marketData/session';
-import { calloutSession, inCalloutSession, type CalloutSessionKind } from '@/lib/overnightSession';
+import { boatsCalloutSession, calloutSession, inCalloutSession, type CalloutSessionKind } from '@/lib/overnightSession';
 import { pickContracts } from '@/lib/optionPicks';
-import { fetchTiingoOvernightBars, tiingoKey } from '@/lib/marketData/tiingo';
+import { TIINGO_REFRESH_S, TIINGO_SYMBOLS, fetchTiingoOvernightBars, tiingoKey } from '@/lib/marketData/tiingo';
 import { planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
 
 export const runtime = 'nodejs';
@@ -13,9 +13,6 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 const SYMBOLS = ['SPY', 'QQQ', 'IWM', 'NVDA', 'TSLA', 'AMD', 'AAPL', 'META', 'MSFT', 'AMZN', 'PLTR', 'IBIT', 'MARA', 'RIOT', 'CLSK'];
-// Overnight on Tiingo's free plan (50 requests/hour): 4 tickers every 6 minutes = 40/hour.
-const TIINGO_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'IBIT'];
-const TIINGO_REFRESH_S = 360;
 const DEFAULT_REFRESH_S = 30;
 const POWER_START = 878; // 14:38 ET
 const POWER_EXIT = 920; // 15:20 ET
@@ -81,7 +78,9 @@ const pad = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${Str
  */
 async function scan(now: Date): Promise<ScanReport> {
   const token = getToken();
-  const sess = calloutSession(now);
+  // With a Tiingo BOATS feed, overnight starts at 8 PM (when Blue Ocean opens) instead of 9 PM.
+  const key = tiingoKey();
+  const sess = key ? boatsCalloutSession(now) : calloutSession(now);
   const regular = sess.kind === 'REGULAR';
   const live = sess.kind !== 'CLOSED';
   const date = sess.tradingDate;
@@ -89,7 +88,7 @@ async function scan(now: Date): Promise<ScanReport> {
   const closeMin = regular ? regularCloseMinutes(date) : 0;
   const exitMinute = regular ? closeMin - 10 : sess.deadlineMinute; // 15:50 (12:50 early close); extended: session deadline
   // Overnight (Blue Ocean ATS) prints come from Tiingo BOATS when a key is set; Tradier does not carry them.
-  const tiingo = sess.kind === 'OVERNIGHT' ? tiingoKey() : null;
+  const tiingo = sess.kind === 'OVERNIGHT' ? key : null;
   const symbols = tiingo ? TIINGO_SYMBOLS : SYMBOLS;
   const base = {
     schema: 'tradevi.trade-plans.v2' as const,
