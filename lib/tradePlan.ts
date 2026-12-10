@@ -95,6 +95,14 @@ export interface PlanOptions {
   earliestSetupMinute?: number;
   /** Bars a pending setup waits for its trigger before expiring. */
   maxBarsToEntry?: number;
+  /** Stop at least this many 14-bar ATRs from entry (widens single-bar stops). Off by default. */
+  minRiskAtr?: number;
+  /** Only these strategies (exact names) may fire. Off by default (all). */
+  strategies?: string[];
+  /** Only trade with the 30-bar trend (price and slope of its 30-bar average). Off by default. */
+  trendFilter?: boolean;
+  /** Final target in R (default 2; mean reversion still caps at VWAP). */
+  target2R?: number;
 }
 
 const OPEN_MIN = 570; // 9:30 ET
@@ -370,6 +378,25 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
     sds.push(vol > 0 ? Math.sqrt(Math.max(0, pv2 / vol - v * v)) : 0);
   }
 
+  // 14-bar average true range at each bar (for minRiskAtr).
+  const atr: number[] = [];
+  {
+    const trs: number[] = [];
+    for (let k = 0; k < bars.length; k++) {
+      const b = bars[k];
+      const pc = k > 0 ? bars[k - 1].close : b.close;
+      trs.push(Math.max(b.high - b.low, Math.abs(b.high - pc), Math.abs(b.low - pc)));
+      const w = trs.slice(Math.max(0, k - 13), k + 1);
+      atr.push(w.reduce((x, y) => x + y, 0) / w.length);
+    }
+  }
+  const sma30 = (k: number) => {
+    if (k < 29) return null;
+    let sum = 0;
+    for (let j = k - 29; j <= k; j++) sum += bars[j].close;
+    return sum / 30;
+  };
+
   const trades: PlannedTrade[] = [];
   // After a plan closes, the same strategy waits COOLDOWN bars before it can fire again
   // (otherwise one accumulation box would re-trigger every minute).
@@ -467,8 +494,15 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
     const mr = detectReversion(bars, i, side, vwaps, sds, medVol, start);
     const c = mr && (cooldownUntil.get(mr.strategy) ?? -1) <= i ? mr : detect(bars, i, side, vwaps, medVol, start, openingRange);
     if (!c || (cooldownUntil.get(c.strategy) ?? -1) > i) continue;
+    if (opts.strategies && !opts.strategies.includes(c.strategy)) continue;
+    if (opts.trendFilter) {
+      const now = sma30(i);
+      const before = sma30(i - 10);
+      if (now === null || before === null || !(sign * (b.close - now) > 0 && sign * (now - before) > 0)) continue;
+    }
     const entry = ROUND(c.entry);
-    const stop = ROUND(c.stop);
+    const atrStop = opts.minRiskAtr ? c.entry - sign * opts.minRiskAtr * atr[i] : c.stop;
+    const stop = ROUND(up ? Math.min(c.stop, atrStop) : Math.max(c.stop, atrStop));
     const risk = sign * (entry - stop);
     // Need a real stop distance, and price must still be within 1.5R of entry.
     if (!(risk >= 0.02) || sign * (b.close - entry) > risk * 1.5) continue;
@@ -481,7 +515,7 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
       entry,
       stop,
       target1: ROUND(entry + sign * risk),
-      target2: ROUND(c.target2 ?? entry + sign * 2 * risk),
+      target2: ROUND(c.target2 ?? entry + sign * (opts.target2R ?? 2) * risk),
       exitBy: hhmm(opts.exitMinute) + ' ET',
       reasons: c.reasons,
       footprint: {
