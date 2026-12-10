@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseTiingoBars } from '../../lib/marketData/tiingo';
 import { etWallClock, regularCloseMinutes } from '../../lib/marketData/session';
-import { planTrades, type PlanBar, type PlanOptions, type PlannedTrade } from '../../lib/tradePlan';
+import { LIVE_PLAN, planTrades, type PlanBar, type PlanOptions, type PlannedTrade } from '../../lib/tradePlan';
 
 const [dir, variant = 'baseline'] = process.argv.slice(2);
 if (!dir) throw new Error('usage: run.ts <dataDir> [variant]');
@@ -22,6 +22,7 @@ if (!dir) throw new Error('usage: run.ts <dataDir> [variant]');
  * Variant = '+'-joined knobs, e.g. "nosweep+atr2+t2=1.5+trend":
  *   atrN     minRiskAtr N          t2=X   target2R X        trend  trendFilter
  *   nosweep  drop Liquidity sweep  boxes  only quiet-box + volume breakdown/breakout setups
+ *   live     the production rule set (LIVE_PLAN)
  *   no=<substring>  drop strategies whose name contains it (spaces as _)
  */
 const ALL = [
@@ -34,6 +35,10 @@ function parseVariant(v: string): Partial<PlanOptions> {
   let allow = [...ALL];
   for (const k of v.split('+')) {
     if (k === 'baseline') continue;
+    else if (k === 'live') {
+      Object.assign(o, { minRiskAtr: LIVE_PLAN.minRiskAtr, trendFilter: LIVE_PLAN.trendFilter });
+      allow = allow.filter((s) => LIVE_PLAN.strategies.includes(s));
+    }
     else if (/^atr[\d.]+$/.test(k)) o.minRiskAtr = Number(k.slice(3));
     else if (/^t2=[\d.]+$/.test(k)) o.target2R = Number(k.slice(3));
     else if (k === 'trend') o.trendFilter = true;

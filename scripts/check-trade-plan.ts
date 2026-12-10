@@ -3,7 +3,7 @@
  * no look-ahead. Run: npx tsx scripts/check-trade-plan.ts
  */
 import assert from 'node:assert/strict';
-import { planTrades, etMinute, type PlanBar } from '../lib/tradePlan';
+import { LIVE_PLAN, LIVE_STRATEGIES, planTrades, etMinute, type PlanBar } from '../lib/tradePlan';
 
 // 2026-12-08 09:30 ET = 14:30 UTC (EST).
 const OPEN = Date.UTC(2026, 11, 8, 14, 30) / 1000;
@@ -214,6 +214,22 @@ const ok = (name: string, cond: boolean) => {
   const weak = bars.slice(0, 44);
   weak.push(bar(44, { open: 98.4, c: 98.2, high: 98.42, low: 98.18, volume: 1500 }));
   ok('stretch that closes on its low (no rejection) → no MR setup', !planTrades(weak, 'call', opts).some((t) => t.kind === 'reversion'));
+
+  // ── Live rule set (backtested) ──
+  ok('live set: only opening-range breakouts and volume breakdowns', LIVE_STRATEGIES.join() === 'Opening range breakout,Institutional volume breakdown');
+  ok('live set: mean reversion is not shown', !planTrades(bars, 'call', { ...opts, ...LIVE_PLAN }).some((t) => t.kind === 'reversion'));
+  ok('strategies filter: only allowed names fire', planTrades(bars, 'call', { ...opts, strategies: ['VWAP reclaim'] }).every((t) => t.strategy === 'VWAP reclaim'));
+  // A steady downtrend: no call may pass the trend filter.
+  const down = Array.from({ length: 90 }, (_, k) => bar(k, { open: 110 - k * 0.05, c: 110 - k * 0.05 - 0.02, volume: k % 7 === 0 ? 4000 : 1000 }));
+  ok('trend filter: no calls in a steady downtrend', planTrades(down, 'call', { ...opts, trendFilter: true }).length === 0);
+  // ATR stop: never tighter than the setup's own stop, and ≥ 2 ATR where it widens.
+  const plain = planTrades(bars, 'call', opts);
+  const wide = planTrades(bars, 'call', { ...opts, minRiskAtr: 2 });
+  const same = wide.filter((w) => plain.some((p) => p.id === w.id));
+  ok('ATR stop: same setups get a stop at least as wide', same.length > 0 && same.every((w) => {
+    const p = plain.find((x) => x.id === w.id)!;
+    return Math.abs(w.entry - w.stop) >= Math.abs(p.entry - p.stop) - 1e-9;
+  }));
 }
 
 console.log(`\nall ${checks} trade-plan checks passed`);

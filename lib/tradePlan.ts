@@ -150,6 +150,17 @@ interface Candidate {
   target2?: number;
 }
 
+/**
+ * Live rule set, chosen by backtest (scripts/backtest: Oct 1–Dec 9 2026,
+ * 654 sessions, 14 tickers, regular + overnight). The full engine averaged
+ * −0.07R per filled trade. Only two setup types held up in both halves of the
+ * data, so only those go live, with stops ≥ 2× the 14-bar ATR and with the
+ * 30-bar trend: +0.05R (Oct 1–Nov 15) and +0.08R (Nov 16–Dec 9) per trade,
+ * optimistic fills. A small edge, not a promise.
+ */
+export const LIVE_STRATEGIES = ['Opening range breakout', 'Institutional volume breakdown'];
+export const LIVE_PLAN = { strategies: LIVE_STRATEGIES, minRiskAtr: 2, trendFilter: true };
+
 /** Minutes in one mean-reversion candle. */
 export const MR_CANDLE_MIN = 15;
 /** Band width in standard deviations around session VWAP. */

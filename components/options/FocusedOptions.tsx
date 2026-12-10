@@ -438,21 +438,24 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         <summary className="cursor-pointer font-semibold">Strategy playbook</summary>
         <div className="space-y-2 mt-3 text-gray-300">
           <p>
-            <b>Before institutions — quiet {side === 'call' ? 'accumulation' : 'distribution'}:</b> 10 minutes holding the {side === 'call' ? 'buy' : 'sell'} side of VWAP in a tight range while volume runs ≥ 1.3× the session median. Entry is a stop order just beyond the range, so you are in as the move starts.
+            <b>Opening-range breakout</b> (regular session): a close {side === 'call' ? 'above' : 'below'} the first 15 minutes&apos; {side === 'call' ? 'high' : 'low'}. Entry on the retest of that level.
+          </p>
+          {side === 'put' ? (
+            <p>
+              <b>Institutional volume breakdown</b> (any session, overnight included): a minute with ≥ 2.5× median volume closing through the 15-minute low near its low. Entry on the retest.
+            </p>
+          ) : (
+            <p>Volume breakouts on the call side are off: in testing they lost money in every period, so they are not shown.</p>
+          )}
+          <p>
+            <b>Filters:</b> only with the 30-minute trend, and the stop is at least 2× the recent average 1-minute range so normal noise doesn&apos;t knock it out.
           </p>
           <p>
-            <b>With institutions — volume {side === 'call' ? 'breakout' : 'breakdown'}:</b> a minute with ≥ 2.5× median volume closing through the 15-minute {side === 'call' ? 'high' : 'low'} near its {side === 'call' ? 'high' : 'low'}. Entry on the retest.
+            <b>Exits:</b> half at 1R with the stop moved to breakeven; the rest at 2R; anything open is closed at the time exit. A setup that runs to 1R without an entry is marked missed — never chased.
           </p>
-          <p>
-            <b>Structure:</b> opening-range breakout, VWAP {side === 'call' ? 'reclaim' : 'rejection'}, liquidity sweep and reclaim — entry on the retest.
+          <p className="text-xs text-gray-400">
+            Why only these: on Oct 1–Dec 9 history (654 sessions) every other setup type lost money. These two averaged +0.05R to +0.08R per trade, assuming perfect fills — a small edge, not a promise. Option spreads and your fills will differ.
           </p>
-          <p>
-            <b>Mean reversion · 15-minute candles:</b> a completed 15-minute candle that stretches more than 2 standard deviations {side === 'call' ? 'below' : 'above'} session VWAP and closes back in the {side === 'call' ? 'upper' : 'lower'} half of its range. Entry is a stop order just beyond the candle&apos;s {side === 'call' ? 'high' : 'low'}, stop beyond its wick, final target VWAP (or 2R if closer).
-          </p>
-          <p>
-            <b>Exits:</b> stop at the setup&apos;s invalidation; half at 1R with the stop moved to breakeven; the rest at 2R; anything open is closed at the time exit. A setup that runs to 1R without an entry is marked missed — never chased.
-          </p>
-          <p className="text-xs text-gray-400">Rules are research, not win-rate estimates. Levels come from completed 1-minute bars; your broker fill will differ.</p>
         </div>
       </details>
 
