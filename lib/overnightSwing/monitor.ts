@@ -19,6 +19,8 @@ export interface RecordedPosition {
   target: number | null;
   /** IV at entry (decimal), used for the theoretical estimate. */
   iv: number | null;
+  /** When the position was opened (ISO). Lets the estimate include time decay since entry. */
+  enteredAt?: string | null;
 }
 
 export interface UnderlyingPrint {
@@ -60,10 +62,16 @@ export function monitorPosition(pos: RecordedPosition, print: UnderlyingPrint | 
   }
   let theoretical: MonitorResult['theoretical'] = null;
   if (pos.iv && pos.iv > 0) {
-    const v = bsPrice(pos.side, p, pos.strike, yearsToExpiry(now, pos.expiration), pos.iv);
+    // Anchored to the actual fill: entry price + the model's CHANGE in value since entry
+    // (underlying move and time decay), so a model-vs-market pricing gap is never shown as profit.
+    const entered = pos.enteredAt && Number.isFinite(Date.parse(pos.enteredAt)) ? new Date(pos.enteredAt) : now;
+    const theoNow = bsPrice(pos.side, p, pos.strike, yearsToExpiry(now, pos.expiration), pos.iv);
+    const theoEntry = bsPrice(pos.side, pos.entryUnderlying, pos.strike, yearsToExpiry(entered, pos.expiration), pos.iv);
+    const v = Math.max(0, pos.entryPrice + theoNow - theoEntry);
+    if (!pos.enteredAt) notes.push('No entry time recorded — the estimate ignores time decay since entry.');
     if (Number.isFinite(v)) {
       const pnl = r2((v - pos.entryPrice) * 100);
-      theoretical = { value: r2(v), pnl, pnlPct: r2(((v - pos.entryPrice) / pos.entryPrice) * 100), label: 'THEORETICAL (Black-Scholes at entry IV; options do not trade overnight — not a quote)' };
+      theoretical = { value: r2(v), pnl, pnlPct: r2(((v - pos.entryPrice) / pos.entryPrice) * 100), label: 'THEORETICAL (your fill + Black-Scholes change at entry IV; options do not trade overnight — not a quote)' };
     }
   } else notes.push('No entry IV recorded — no theoretical option estimate.');
   return {

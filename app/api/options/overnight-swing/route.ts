@@ -6,7 +6,7 @@
  * Monitor (overnight / next-day exit), underlying prices only:
  *   ?mode=monitor&symbols=SPY,IBIT
  *   &symbol=SPY&side=call&strike=700&expiration=2026-12-18&entryPrice=0.45
- *   &entryUnderlying=701.2&invalidation=699.8&target=704&iv=0.18
+ *   &entryUnderlying=701.2&invalidation=699.8&target=704&iv=0.18&enteredAt=2026-12-10T20:55:00Z
  *
  * JSON for the page and for external tools. Validated, rate-limited, cached;
  * never returns credentials. See lib/overnightSwing/*.
@@ -150,6 +150,7 @@ async function monitor(request: Request, sp: URLSearchParams) {
       invalidation: n('invalidation') ?? NaN,
       target: n('target'),
       iv: n('iv'),
+      enteredAt: sp.get('enteredAt'),
     };
     if (!(side === 'call' || side === 'put') || !/^\d{4}-\d{2}-\d{2}$/.test(exp) || ![pos.strike, pos.entryPrice, pos.entryUnderlying, pos.invalidation].every((v) => Number.isFinite(v) && v > 0))
       return bad('Position needs side (call|put), strike, expiration (YYYY-MM-DD), entryPrice, entryUnderlying and invalidation (all positive).');

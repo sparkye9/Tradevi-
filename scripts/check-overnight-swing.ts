@@ -160,6 +160,14 @@ const mBad = monitorPosition(pos, { price: 698, time: new Date(t.getTime() - 60_
 check('monitor: invalidated → exit at the open', mBad.status === 'INVALIDATED' && exitPlan(pos, mBad, '2026-12-11').action === 'EXIT AT THE OPEN');
 const mOld = monitorPosition(pos, { price: 702, time: new Date(t.getTime() - 3_600_000).toISOString(), source: 'test' }, t);
 check('monitor: 60-min-old print → STALE', mOld.status === 'STALE');
+{
+  // Fill at $0.45 while the model says ~$2+: the estimate must start from the fill, not the model.
+  const entered = new Date(t.getTime() - 6 * 3600_000).toISOString();
+  const same = monitorPosition({ ...pos, enteredAt: entered }, { price: 701, time: new Date(t.getTime() - 60_000).toISOString(), source: 'test' }, t);
+  check('monitor: unchanged underlying → estimate ≤ fill (anchored, time decay only)', !!same.theoretical && same.theoretical.value <= 0.45 && same.theoretical.value > 0.2, same.theoretical);
+  const upP = monitorPosition({ ...pos, enteredAt: entered }, { price: 703, time: new Date(t.getTime() - 60_000).toISOString(), source: 'test' }, t);
+  check('monitor: underlying up → call estimate above the fill', !!upP.theoretical && upP.theoretical.value > 0.45, upP.theoretical);
+}
 check('monitor: no print → NO DATA', monitorPosition(pos, null, t).status === 'NO DATA');
 check('exit plan window is 9:30–10:00 on the exit date', /9:30 AM ET–10:00 AM ET on 2026-12-11/.test(exitPlan(pos, mOk, '2026-12-11').window));
 
