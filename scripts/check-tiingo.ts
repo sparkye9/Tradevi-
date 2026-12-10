@@ -4,6 +4,7 @@
  * and a missing BOATS entitlement becomes a clear reason, not empty data.
  * Run: npx tsx scripts/check-tiingo.ts
  */
+import { SCAN_PAUSE_MESSAGE, scanPaused } from '../lib/scanHours';
 import { boatsCalloutSession, calloutSession, inCalloutSession } from '../lib/overnightSession';
 import { HOURLY_BUDGET, PAUSE_MS, TIINGO_REFRESH_S, TIINGO_SYMBOLS, addDays, fetchTiingoOvernightBars, tiingoBarsUrl, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey } from '../lib/marketData/tiingo';
 
@@ -154,6 +155,15 @@ async function main() {
   check('BOATS session includes the 3:59 AM bar', inCalloutSession(sec('2026-12-10T08:59:00Z'), wed10));
   check('BOATS session excludes 7:59 PM and 4:00 AM', !inCalloutSession(sec('2026-12-10T00:59:00Z'), wed10) && !inCalloutSession(sec('2026-12-10T09:00:00Z'), wed10));
   check('plain overnight session still excludes the 8:05 PM bar', !inCalloutSession(sec('2026-12-10T01:05:00Z'), calloutSession(new Date('2026-12-10T03:00:00Z'))));
+
+  // ── Scanner hours: 8 PM–midnight, paused midnight–6 AM ──
+  check('scan: overnight 8:00 PM on', scanPaused('OVERNIGHT', 1200) === null);
+  check('scan: overnight 11:59 PM on', scanPaused('OVERNIGHT', 1439) === null);
+  check('scan: overnight 12:00 AM paused', scanPaused('OVERNIGHT', 0) === SCAN_PAUSE_MESSAGE);
+  check('scan: overnight 3:59 AM paused', scanPaused('OVERNIGHT', 239) !== null);
+  check('scan: pre-market 4:00–5:59 AM paused', scanPaused('PREMARKET', 240) !== null && scanPaused('PREMARKET', 359) !== null);
+  check('scan: pre-market 6:00 AM on', scanPaused('PREMARKET', 360) === null);
+  check('scan: regular and after-hours never paused', scanPaused('REGULAR', 600) === null && scanPaused('AFTER_HOURS', 1100) === null);
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

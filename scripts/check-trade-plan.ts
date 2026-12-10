@@ -197,6 +197,19 @@ const ok = (name: string, cond: boolean) => {
   ok('overnight: candle closing 3:30 AM → setup', mrAt(345));
   ok('overnight: candle closing 3:45 AM (last 10 min before 3:55 deadline) → no new entry', !mrAt(360));
 
+  // Scanner hours: overnight 8 PM–midnight (plans out by 11:55 PM), pre-market setups from 6 AM.
+  const eve = planTrades(run.map((b) => shift(b, 630)), 'call', { exitMinute: 1435, sessionStart: 1200 }).find((t) => t.kind === 'reversion');
+  ok('8 PM start: MR setup found and closed by 11:55 PM', !!eve && eve.exitBy === '23:55 ET' && eve.status === 'TARGET HIT');
+  const eveAt = (shiftMin: number) =>
+    planTrades(bars.map((b) => shift(b, shiftMin)), 'call', { exitMinute: 1435, sessionStart: 1200 }).some((t) => t.kind === 'reversion');
+  ok('8 PM start: candle closing 11:30 PM → setup', eveAt(795));
+  ok('8 PM start: candle closing 11:45 PM (10 min before 11:55 exit) → no new entry', !eveAt(810));
+  const preAt = (shiftMin: number, earliest?: number) =>
+    planTrades(bars.map((b) => shift(b, shiftMin)), 'call', { exitMinute: 565, sessionStart: 240, earliestSetupMinute: earliest }).some((t) => t.kind === 'reversion');
+  ok('pre-market: candle closing 5:45 AM is a setup without the 6 AM rule', preAt(-270));
+  ok('pre-market: candle closing 5:45 AM → no setup before 6 AM', !preAt(-270, 360));
+  ok('pre-market: candle closing 6:15 AM → setup', preAt(-240, 360));
+
   // Stretched but closed on its low (no rejection) → no setup.
   const weak = bars.slice(0, 44);
   weak.push(bar(44, { open: 98.4, c: 98.2, high: 98.42, low: 98.18, volume: 1500 }));

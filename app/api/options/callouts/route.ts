@@ -5,6 +5,7 @@ import { rateLimit } from '@/lib/rateLimit';
 import { etWallClock, regularCloseMinutes } from '@/lib/marketData/session';
 import { boatsCalloutSession, calloutSession, inCalloutSession, type CalloutSessionKind } from '@/lib/overnightSession';
 import { pickContracts } from '@/lib/optionPicks';
+import { OVERNIGHT_EXIT_MINUTE, PREMARKET_SCAN_START, scanPaused } from '@/lib/scanHours';
 import { TIINGO_REFRESH_S, TIINGO_SYMBOLS, fetchTiingoOvernightBars, tiingoKey } from '@/lib/marketData/tiingo';
 import { planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
 
@@ -86,7 +87,10 @@ async function scan(now: Date): Promise<ScanReport> {
   const date = sess.tradingDate;
   const clock = etWallClock(now);
   const closeMin = regular ? regularCloseMinutes(date) : 0;
-  const exitMinute = regular ? closeMin - 10 : sess.deadlineMinute; // 15:50 (12:50 early close); extended: session deadline
+  // 15:50 (12:50 early close); overnight plans close by 11:55 PM; other extended sessions: session deadline.
+  const exitMinute = regular ? closeMin - 10 : sess.kind === 'OVERNIGHT' ? OVERNIGHT_EXIT_MINUTE : sess.deadlineMinute;
+  // Pre-market setups from 6 AM only.
+  const earliestSetupMinute = sess.kind === 'PREMARKET' ? PREMARKET_SCAN_START : undefined;
   // Overnight (Blue Ocean ATS) prints come from Tiingo BOATS when a key is set; Tradier does not carry them.
   const tiingo = sess.kind === 'OVERNIGHT' ? key : null;
   const symbols = tiingo ? TIINGO_SYMBOLS : SYMBOLS;
@@ -118,6 +122,9 @@ async function scan(now: Date): Promise<ScanReport> {
   }
 
   // Overnight with Tiingo: Tradier's quote is the 8 PM after-hours print, so it is not used.
+  const paused = scanPaused(sess.kind, clock.minutes);
+  if (paused) return { ...base, status: 'RECAP', message: paused, rows: [] };
+
   const quotes = tiingo ? { quotes: [] as Awaited<ReturnType<typeof fetchTradierQuotes>>['quotes'], sourceError: undefined } : await fetchTradierQuotes(symbols);
   const start = `${sess.startDate} ${pad(sess.startMinute)}`;
   const end = `${clock.ymd} ${pad(clock.minutes)}`;
@@ -179,7 +186,7 @@ async function scan(now: Date): Promise<ScanReport> {
         row.fresh = quoteAge >= 0 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
         row.tape = tapeActivity(bars);
         const both = (opts: Parameters<typeof planTrades>[2]) => sortTrades([...planTrades(bars, 'call', opts), ...planTrades(bars, 'put', opts)]);
-        row.trades = both({ exitMinute, sessionStart: sess.startMinute });
+        row.trades = both({ exitMinute, sessionStart: sess.startMinute, earliestSetupMinute });
         row.powerTrades = regular && closeMin === 960 ? both({ exitMinute: POWER_EXIT, earliestSetupMinute: POWER_START }) : [];
         row.reason = row.fresh
           ? row.trades.some((t) => t.active)

@@ -309,6 +309,8 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
   }, []);
 
   const live = report?.status === 'LIVE';
+  // RECAP inside a running session = the midnight–6 AM scanner pause, not a closed market.
+  const paused = report?.status === 'RECAP' && report.session !== 'CLOSED';
   const refreshSec = report?.refreshSec ?? 30;
   const expired = live && !!report && now - Date.parse(report.asOf) > (refreshSec + 60) * 1000;
   // Freshness is re-checked as you look: a cached scan never shows a plan on a price older than the limit.
@@ -373,7 +375,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         </div>
         <div>
           <p className="label">Scan</p>
-          <p className="font-semibold">{loading && !report ? 'Scanning…' : error ? 'Unavailable' : expired ? 'STALE' : live ? `LIVE · ${report!.sessionLabel}` : report ? 'MARKET CLOSED' : 'Waiting'}</p>
+          <p className="font-semibold">{loading && !report ? 'Scanning…' : error ? 'Unavailable' : expired ? 'STALE' : live ? `LIVE · ${report!.sessionLabel}` : paused ? 'PAUSED' : report ? 'MARKET CLOSED' : 'Waiting'}</p>
           <p className="text-xs text-gray-400">
             {report ? `${et(report.asOf)} ET · ${active.length} opportunit${active.length === 1 ? 'y' : 'ies'}` : '—'}
           </p>
@@ -389,7 +391,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       {error && <p role="alert" className="card text-rose-300">{error}</p>}
       {report?.status === 'RECAP' && (
         <div className="card">
-          <h2 className="text-xl font-bold">MARKET CLOSED</h2>
+          <h2 className="text-xl font-bold">{paused ? 'SCANNING PAUSED' : 'MARKET CLOSED'}</h2>
           <p className="text-sm text-gray-400 mt-1">{report.message}</p>
         </div>
       )}
