@@ -99,6 +99,21 @@ export function tiingoErrorText(status: number, body: string): string {
   return `Tiingo overnight data unavailable (HTTP ${status}).`;
 }
 
+/** YYYY-MM-DD plus n calendar days. */
+export function addDays(ymd: string, n: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/**
+ * Tiingo filters bars by UTC date, and leaving endDate out stops at the ET
+ * calendar day. The overnight session that starts 8 PM ET is already the next
+ * UTC day, so endDate must reach two days past the ET evening it began.
+ */
+export function tiingoBarsUrl(symbol: string, startDate: string): string {
+  return `${BASE}/boats/${encodeURIComponent(symbol.toLowerCase())}/prices?startDate=${startDate}&endDate=${addDays(startDate, 2)}&resampleFreq=1min&columns=open,high,low,close,volume`;
+}
+
 /** Completed-or-forming 1-minute BOATS bars for one symbol from startDate (YYYY-MM-DD, ET evening the session began). */
 export async function fetchTiingoOvernightBars(
   symbol: string,
@@ -108,7 +123,7 @@ export async function fetchTiingoOvernightBars(
 ): Promise<TiingoBarsResult> {
   const blocked = spend(nowMs);
   if (blocked) return { bars: [], error: blocked };
-  const url = `${BASE}/boats/${encodeURIComponent(symbol.toLowerCase())}/prices?startDate=${startDate}&resampleFreq=1min&columns=open,high,low,close,volume`;
+  const url = tiingoBarsUrl(symbol, startDate);
   try {
     const res = await fetch(url, {
       headers: { Authorization: `Token ${key}`, Accept: 'application/json' },

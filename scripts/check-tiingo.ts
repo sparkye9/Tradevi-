@@ -4,7 +4,7 @@
  * and a missing BOATS entitlement becomes a clear reason, not empty data.
  * Run: npx tsx scripts/check-tiingo.ts
  */
-import { HOURLY_BUDGET, PAUSE_MS, fetchTiingoOvernightBars, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey } from '../lib/marketData/tiingo';
+import { HOURLY_BUDGET, PAUSE_MS, addDays, fetchTiingoOvernightBars, tiingoBarsUrl, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey } from '../lib/marketData/tiingo';
 
 let failed = 0;
 function check(name: string, cond: boolean, extra?: unknown) {
@@ -62,7 +62,10 @@ async function main() {
   globalThis.fetch = fake(200, JSON.stringify(rows));
   const ok = await fetchTiingoOvernightBars('AAPL', '2026-12-08', 'k123');
   const s = seen as { url: string; auth: string | null } | null;
-  check('requests BOATS 1-minute bars from the session start date', !!s && s.url.startsWith('https://api.tiingo.com/boats/aapl/prices?startDate=2026-12-08&resampleFreq=1min'), s);
+  check('requests BOATS 1-minute bars from the session start date', !!s && s.url.startsWith('https://api.tiingo.com/boats/aapl/prices?startDate=2026-12-08&endDate=2026-12-10&resampleFreq=1min'), s);
+  check('endDate reaches past the UTC midnight of an 8 PM ET start', !!s && s.url.includes('endDate=2026-12-10'), s);
+  check('addDays crosses month and year ends', addDays('2026-12-31', 2) === '2027-01-02' && addDays('2026-02-27', 2) === '2026-03-01');
+  check('url for a Friday-evening session start', tiingoBarsUrl('IBIT', '2026-12-11').includes('/boats/ibit/prices?startDate=2026-12-11&endDate=2026-12-13'));
   check('key sent in the Authorization header, not the URL', !!s && s.auth === 'Token k123' && !s.url.includes('k123'));
   check('success returns parsed bars', ok.error === null && ok.bars.length === 2);
 
