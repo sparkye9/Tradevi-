@@ -106,7 +106,7 @@ async function main() {
   check('budget resets at the next hour', next.error === null && calls === HOURLY_BUDGET + 1);
   const scansPerClockHour = Math.ceil(3600 / TIINGO_REFRESH_S);
   check(`${TIINGO_SYMBOLS.length} tickers every ${TIINGO_REFRESH_S / 60} min fits the budget in any clock hour`, TIINGO_SYMBOLS.length * scansPerClockHour <= HOURLY_BUDGET, TIINGO_SYMBOLS.length * scansPerClockHour);
-  check('overnight tickers', TIINGO_SYMBOLS.join() === 'SPY,QQQ,IWM,IBIT,NVDA,TSLA');
+  check('overnight tickers', TIINGO_SYMBOLS.join() === 'SPY,QQQ,IWM,IBIT');
 
   resetTiingoGuards();
   calls = 0;

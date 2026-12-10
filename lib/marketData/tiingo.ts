@@ -16,9 +16,9 @@ const BASE = 'https://api.tiingo.com';
  *  - after a 401/403/429, no Tiingo calls for PAUSE_MS.
  */
 export const HOURLY_BUDGET = 45;
-/** Overnight scan: 6 tickers every 9 minutes — at most 7 scans (42 requests) in any clock hour. */
-export const TIINGO_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'IBIT', 'NVDA', 'TSLA'];
-export const TIINGO_REFRESH_S = 540;
+/** Overnight scan: 4 tickers every 6 minutes — at most 10 scans (40 requests) in any clock hour. */
+export const TIINGO_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'IBIT'];
+export const TIINGO_REFRESH_S = 360;
 export const PAUSE_MS = 30 * 60_000;
 let budget = { hour: -1, used: 0 };
 let paused: { until: number; reason: string } | null = null;
