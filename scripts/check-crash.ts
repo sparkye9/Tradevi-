@@ -4,7 +4,7 @@
  * TradingView CSV parsing. Synthetic series only — never presented as market data.
  * Run: npx tsx scripts/check-crash.ts
  */
-import { americanPrice, blackScholes, impliedVolAmerican } from '../lib/crash/pricing';
+import { americanPrice, blackScholes, impliedVolAmerican, yearsToExpiry, daysToExpiry } from '../lib/crash/pricing';
 import { PointInTime, type Bar, type LevelSeries, type MarketDataset } from '../lib/crash/series';
 import { computeRiskScore, riskAcceleration } from '../lib/crash/riskScore';
 import { classifyRegime, regimeFacts } from '../lib/crash/regime';
@@ -48,6 +48,19 @@ check('American call without dividends ≈ European', near(amCallNoDiv, bsCall.p
 const iv = impliedVolAmerican({ type: 'put', S: 500, K: 470, T: 30 / 365, r: 0.045, q: 0.012 }, americanPrice({ type: 'put', S: 500, K: 470, T: 30 / 365, r: 0.045, q: 0.012, sigma: 0.22 }, 150), 150);
 check('implied vol round-trips (22%)', iv != null && near(iv, 0.22, 0.002));
 check('implied vol null below intrinsic', impliedVolAmerican({ type: 'put', S: 90, K: 100, T: 0.1, r: 0.04, q: 0 }, 5) === null);
+
+// Expiration clock: winter/summer, DST transitions, early close, and 0DTE.
+const minutesToExpiry = (date: string, instant: string) =>
+  yearsToExpiry(date, new Date(instant)) * 365 * 24 * 60;
+check('winter 0DTE 3:30 PM ET has 30 minutes left', near(minutesToExpiry('2026-12-17', '2026-12-17T20:30:00Z'), 30, 1e-9));
+check('winter 0DTE 3:45 PM ET has 15 minutes left', near(minutesToExpiry('2026-12-17', '2026-12-17T20:45:00Z'), 15, 1e-9));
+check('summer 0DTE 3:45 PM ET has 15 minutes left', near(minutesToExpiry('2026-07-17', '2026-07-17T19:45:00Z'), 15, 1e-9));
+check('spring DST transition uses correct offsets', near(minutesToExpiry('2026-03-06', '2026-03-06T20:45:00Z'), 15, 1e-9) && near(minutesToExpiry('2026-03-09', '2026-03-09T19:45:00Z'), 15, 1e-9));
+check('fall DST transition uses correct offsets', near(minutesToExpiry('2026-10-30', '2026-10-30T19:45:00Z'), 15, 1e-9) && near(minutesToExpiry('2026-11-02', '2026-11-02T20:45:00Z'), 15, 1e-9));
+check('Christmas Eve early close uses 1 PM ET', near(minutesToExpiry('2026-12-24', '2026-12-24T17:45:00Z'), 15, 1e-9) && minutesToExpiry('2026-12-24', '2026-12-24T18:00:00Z') === 0);
+check('expiry and past expiry clamp to zero', minutesToExpiry('2026-12-17', '2026-12-17T21:00:00Z') === 0 && minutesToExpiry('2026-12-17', '2026-12-17T21:15:00Z') === 0);
+check('rounded days use same close as year fraction', daysToExpiry('2026-12-17', new Date('2026-12-17T20:45:00Z')) === 1 && daysToExpiry('2026-12-17', new Date('2026-12-17T21:00:00Z')) === 0);
+check('invalid dates are rejected', minutesToExpiry('2026-02-30', '2026-02-28T12:00:00Z') === 0 && daysToExpiry('bad-date', new Date('2026-12-17T20:45:00Z')) === 0);
 
 // ─── Synthetic dataset ──────────────────────────────────────────────────────
 function rng(seed: number) {
