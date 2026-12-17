@@ -13,6 +13,8 @@
  * of this models liquidity, so outputs are estimates, never executable prices.
  */
 
+import { etWallClock, regularCloseMinutes } from '../marketData/session';
+
 export type OptionType = 'put' | 'call';
 
 export interface PricingInput {
@@ -164,16 +166,33 @@ export function impliedVolAmerican(p: Omit<PricingInput, 'sigma'>, target: numbe
   return (lo + hi) / 2;
 }
 
-/** Year fraction from now to an expiration date's 4:00 PM ET close (approximated as 20:00 UTC). */
+/** Standard cash-session close in New York, including scheduled early closes.
+ * Select ETF/index options can have later trading cutoffs; this model uses the
+ * conservative regular cash close, not a broker-specific liquidation deadline.
+ */
+function expirationCloseMs(expiration: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiration)) return NaN;
+  const midnight = Date.parse(`${expiration}T00:00:00Z`);
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== expiration) return NaN;
+  const closeMin = regularCloseMinutes(expiration);
+  // Treat the ET wall time as UTC for a first guess; at 13:00 or 16:00
+  // this is always the same calendar day in New York, even across DST.
+  const guess = midnight + closeMin * 60_000;
+  const wall = etWallClock(new Date(guess));
+  if (wall.ymd !== expiration) return NaN;
+  return guess + (closeMin - wall.minutes) * 60_000;
+}
+
+/** Year fraction to the expiration date's regular New York cash close. */
 export function yearsToExpiry(expiration: string, now: Date = new Date()): number {
-  const close = Date.parse(`${expiration}T20:00:00Z`);
-  if (!Number.isFinite(close)) return 0;
+  const close = expirationCloseMs(expiration);
+  if (!Number.isFinite(close) || !Number.isFinite(now.getTime())) return 0;
   return Math.max(0, (close - now.getTime()) / (365 * 86_400_000));
 }
 
 /** Calendar days to expiration, rounded up (matches the Options page). */
 export function daysToExpiry(expiration: string, now: Date = new Date()): number {
-  const close = Date.parse(`${expiration}T20:00:00Z`);
-  if (!Number.isFinite(close)) return 0;
+  const close = expirationCloseMs(expiration);
+  if (!Number.isFinite(close) || !Number.isFinite(now.getTime())) return 0;
   return Math.max(0, Math.ceil((close - now.getTime()) / 86_400_000));
 }
