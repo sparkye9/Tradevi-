@@ -13,7 +13,7 @@ export type GRSignal = {
   powerHour:boolean;
 };
 export type GRReport = {
-  signals:GRSignal[]; bars:number; latestAt:string|null; trend5:Trend; trend15:Trend;
+  signals:GRSignal[]; recent5m:PlanBar[]; bars:number; latestAt:string|null; trend5:Trend; trend15:Trend;
   priorSession:{high:number;low:number;date:string}|null; sessionHigh:number|null; sessionLow:number|null; equalHighs:number[]; equalLows:number[];
 };
 const round=(n:number)=>Math.round(n*100)/100;
@@ -77,7 +77,7 @@ export function scanGR(input:PlanBar[], now:Date, priorSession:GRReport["priorSe
   const cfg={dropForming:false,internalStrength:2,externalStrength:5,confirmation:'close' as const,fvgMinAtr:.1,equalTolAtr:.1,rangeLookback:30};
   const short=analyzeStructure(aggregateGR(bs,5,now),cfg),long=analyzeStructure(aggregateGR(bs,15,now),cfg);
   const one=analyzeStructure(bs,cfg);
-  const result:GRReport={priorSession,signals:[],bars:bs.length,latestAt:bs.length?stamp(bs[bs.length-1]):null,trend5:short.trend,trend15:long.trend,sessionHigh:bs.length?Math.max(...bs.map(b=>b.high)):null,sessionLow:bs.length?Math.min(...bs.map(b=>b.low)):null,equalHighs:one.equalHighs.slice(-4).map(x=>round(x.price)),equalLows:one.equalLows.slice(-4).map(x=>round(x.price))};
+  const result:GRReport={priorSession,signals:[],recent5m:aggregateGR(bs,5,now).slice(-3),bars:bs.length,latestAt:bs.length?stamp(bs[bs.length-1]):null,trend5:short.trend,trend15:long.trend,sessionHigh:bs.length?Math.max(...bs.map(b=>b.high)):null,sessionLow:bs.length?Math.min(...bs.map(b=>b.low)):null,equalHighs:one.equalHighs.slice(-4).map(x=>round(x.price)),equalLows:one.equalLows.slice(-4).map(x=>round(x.price))};
   if(bs.length<16)return result;
   const seeds:Seed[]=[];
   const from=Math.max(15,bs.length-31);

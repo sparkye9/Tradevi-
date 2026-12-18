@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import DailyBattlePlan from '@/components/options/DailyBattlePlan';
 import GRMarketContext from '@/components/options/GRMarketContext';
 import GRStrategyPanel from '@/components/options/GRStrategyPanel';
 import MarketWatch from '@/components/options/MarketWatch';
@@ -439,6 +440,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       )}
       {report?.status === 'UNAVAILABLE' && <p className="card text-sm text-rose-300">{report.message}</p>}
       {report?.quarterlyExpiration && <div className="card text-sm text-amber-300">Quarterly expiration session: opening settlement and closing auction flows may distort volume. Volume alone is not direction; require a price trigger and fresh quotes.</div>}
+      <DailyBattlePlan report={report} side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>
       <GRMarketContext auto={auto}/>
       <GRStrategyPanel report={report} side={side} budget={budgetN} mode={expiryMode} nowMs={now} expired={expired} power={power}/>
       <OptionDiscovery side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>

@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {calculateDailyLevels,pivotState} from '../lib/dailyBattlePlan';
+const bars=Array.from({length:30},(_,i)=>({open:100+i,high:102+i,low:99+i,close:101+i}));
+const p=calculateDailyLevels(bars,[],[]);assert.ok(p);assert.equal(p.trend,'bullish');assert.ok(p.ema8>p.ema21);assert.ok(p.support&&p.support.price<p.reference);assert.ok(p.resistance&&p.resistance.price>p.reference);
+assert.equal(calculateDailyLevels(bars.slice(0,20),[],[]),null);
+const t=1800000000,now=(t+600)*1000;
+assert.equal(pivotState([{time:t,close:102},{time:t+300,close:103}],100,.1,now),'Holding above');
+assert.equal(pivotState([{time:t,close:102},{time:t+300,close:98}],100,.1,now),'Break below — wait for hold');
+assert.equal(pivotState([{time:t,close:102},{time:t+600,close:103}],100,.1,now),'Waiting for fresh 5m closes');
+assert.equal(pivotState([{time:t,close:98},{time:t+300,close:97}],100,.1,now),'Holding below');
+assert.equal(pivotState([{time:t,close:98},{time:t+300,close:97}],100,.1,now+361000),'Waiting for fresh 5m closes');
+console.log('Daily plan EMA, level and completed close checks passed');
