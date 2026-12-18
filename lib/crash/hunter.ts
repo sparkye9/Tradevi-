@@ -3,7 +3,9 @@
  * then the passing ones scored for setup and ranked. Server-side because it
  * needs the Tradier token; the scoring itself is pure.
  */
-import { equitySession } from '../marketData/session';
+import { qualityGate,putTerminalOdds } from './liveGuards';
+import { yearsToExpiry } from './pricing';
+import { equitySession,etWallClock } from '../marketData/session';
 import { DIVIDEND_YIELD_ESTIMATE, FALLBACK_RISK_FREE, IV_SHOCKS, PRICE_SHOCKS, TAIL_HEADLINE, TAIL_HOLD_DAYS, TAIL_SHOCKS, type ScreenFilters } from './config';
 import { catalystsBefore, type Catalyst } from './catalysts';
 import { atmIvByExpiration, evaluateContract, type EvaluatedContract } from './contracts';
@@ -28,8 +30,9 @@ export interface TailPayoff {
   cells: TailCell[];
   /** The headline cell (5% drop, +10 vol points). */
   headline: TailCell;
-  /** 1 - |delta|: the option market's rough odds it expires worthless. */
+  /** Risk-neutral lognormal model estimate at expiration, not real-world odds. */
   chanceWorthless: number | null;
+  chanceProfit?: number | null;
 }
 
 export interface HuntRow {
@@ -39,6 +42,7 @@ export interface HuntRow {
   smile: SmilePoint[];
   /** Present on the Cheap tail puts scan only. */
   tail?: TailPayoff | null;
+  quoteWarning?: string | null;
 }
 
 export type HuntMode = 'standard' | 'tail';
@@ -64,6 +68,8 @@ export interface HuntResult {
   error?: string;
   partialErrors: string[];
   expirationsScanned: string[];
+  expirationsAvailable?: number;
+  expirationsSkipped?: number;
 }
 
 /** How many passing contracts get a full scenario grid for ranking. */
@@ -122,6 +128,8 @@ export async function huntPuts(args: {
     error: chain.error,
     partialErrors: chain.partialErrors,
     expirationsScanned: chain.expirationsScanned,
+    expirationsAvailable:chain.expirationsAvailable,
+    expirationsSkipped:chain.expirationsSkipped,
   };
   if (chain.error && !chain.contracts.length) return { ...base, noTradeReason: chain.error };
   const S = chain.underlyingPrice;
@@ -129,7 +137,10 @@ export async function huntPuts(args: {
 
   const puts = chain.contracts.filter((c) => c.type === 'put');
   const atm = atmIvByExpiration(puts, S);
-  const sessionOpen = equitySession(now).session === 'REGULAR';
+  const checked=new Date();
+  const sessionOpen=equitySession(checked).session==='REGULAR';
+  const warning=(ev:EvaluatedContract)=>qualityGate(ev.contract,chain.underlyingQuoteTime,checked.getTime(),sessionOpen)??(ev.flags.some(x=>x.startsWith('Thin:'))?'Thin liquidity; research only':null)??(args.market.regime.insufficient||args.market.score.coverage<.55?'Insufficient market coverage; research only':null);
+  const guard=(ev:EvaluatedContract,s:SetupResult):SetupResult=>{const reason=warning(ev);return reason&&ACTIONABLE_LABELS.includes(s.label)?{...s,label:'WAIT',risks:[reason,...s.risks]}:s;};
   const smiles = new Map<string, SmilePoint[]>();
   for (const exp of Array.from(new Set(puts.map((p) => p.expiration)))) {
     smiles.set(exp, smileFromChain(puts.filter((p) => p.expiration === exp).map((p) => ({ strike: p.strike, iv: p.iv, type: 'put' as const })), S));
@@ -139,7 +150,7 @@ export async function huntPuts(args: {
   const counts: Record<string, number> = {};
   for (const e of evs) for (const r of e.rejections) counts[reasonKey(r)] = (counts[reasonKey(r)] ?? 0) + 1;
   const passing = evs.filter((e) => e.passes);
-  const today = now.toISOString().slice(0, 10);
+  const today=etWallClock(now).ymd;
 
   const prelim = passing
     .map((ev) => ({ ev, s: evaluateSetup({ marketScore: args.market.score.score, regime: args.market.regime.regime, facts: args.market.regime.facts, ev, catalystsBeforeExpiry: catalystsBefore(args.catalysts, ev.contract.expiration, today) }) }))
@@ -149,28 +160,28 @@ export async function huntPuts(args: {
     const smile = smiles.get(ev.contract.expiration) ?? [];
     let scenario: ScenarioResult | null = null;
     let setup = s;
-    if (i < SCENARIO_TOP && ev.contract.ask != null && ev.contract.iv != null) {
+    if (mode !== 'tail' && i < SCENARIO_TOP && ev.contract.ask != null && ev.contract.iv != null) {
       scenario = runScenarios(
-        { type: 'put', S, K: ev.contract.strike, dte: ev.contract.dte, entry: ev.contract.ask, mid: ev.mid, iv: ev.contract.iv, r: rf, q, smile, holdDays: Math.min(21, Math.round(ev.contract.dte / 2)), steps: 120 },
+        { type: 'put', S, K: ev.contract.strike, dte: ev.contract.dte, remainingDays:yearsToExpiry(ev.contract.expiration,checked)*365, entry: ev.contract.ask, mid: ev.mid, iv: ev.contract.iv, r: rf, q, smile, holdDays: Math.min(21, Math.round(ev.contract.dte / 2)), steps: 120 },
         PRICE_SHOCKS,
         IV_SHOCKS,
       );
       setup = evaluateSetup({ marketScore: args.market.score.score, regime: args.market.regime.regime, facts: args.market.regime.facts, ev, scenario, catalystsBeforeExpiry: catalystsBefore(args.catalysts, ev.contract.expiration, today) });
     }
-    return { ev, setup, scenario, smile };
+    return { ev, setup:guard(ev,setup), scenario, smile,quoteWarning:warning(ev) };
   });
   rows.sort((a, b) => LABEL_ORDER.indexOf(a.setup.label) - LABEL_ORDER.indexOf(b.setup.label) || (b.setup.setup ?? 0) - (a.setup.setup ?? 0));
 
   if (mode === 'tail') {
     const holdDays = TAIL_HOLD_DAYS;
-    const tailRows: HuntRow[] = prelim.map(({ ev, s }) => {
+    const tailRows: HuntRow[] = prelim.slice().sort((a,b)=>Number(!!warning(a.ev))-Number(!!warning(b.ev))||(b.ev.quality??0)-(a.ev.quality??0)||(a.ev.sigmasToBreakeven??99)-(b.ev.sigmasToBreakeven??99)).slice(0,60).map(({ ev, s }) => {
       const smile = smiles.get(ev.contract.expiration) ?? [];
       const c = ev.contract;
       let tail: TailPayoff | null = null;
-      if (c.ask != null && c.ask > 0 && c.iv != null && c.dte > holdDays) {
+      if (c.ask != null && c.ask > 0 && c.iv != null && yearsToExpiry(c.expiration,checked)*365 > holdDays) {
         const ask = c.ask;
         const res = runScenarios(
-          { type: 'put', S, K: c.strike, dte: c.dte, entry: ask, mid: ev.mid, iv: c.iv, r: rf, q, smile, holdDays, steps: 120 },
+          { type: 'put', S, K: c.strike, dte: c.dte, remainingDays:yearsToExpiry(c.expiration,checked)*365, entry: ask, mid: ev.mid, iv: c.iv, r: rf, q, smile, holdDays, steps: 120 },
           TAIL_SHOCKS.map((t) => t.price),
           Array.from(new Set(TAIL_SHOCKS.map((t) => t.ivPts))),
         );
@@ -180,12 +191,13 @@ export async function huntPuts(args: {
           if (cell) cells.push({ priceShock: t.price, ivPts: t.ivPts, value: cell.value, multiple: cell.value / ask });
         }
         if (cells.length === TAIL_SHOCKS.length) {
-          tail = { holdDays: res.holdDays, cells, headline: cells[TAIL_HEADLINE], chanceWorthless: c.delta != null ? 1 - Math.abs(c.delta) : null };
+          const odds=!warning(ev)?putTerminalOdds(S,c.strike,ask,yearsToExpiry(c.expiration,checked),res.baseIv,rf,q):null;
+          tail={holdDays:res.holdDays,cells,headline:cells[TAIL_HEADLINE],chanceWorthless:odds?.worthless??null,chanceProfit:odds?.profit??null};
         }
       }
-      return { ev, setup: s, scenario: null, smile, tail };
+      return { ev, setup:guard(ev,s), scenario:null,smile,tail,quoteWarning:warning(ev) };
     });
-    tailRows.sort((a, b) => (b.tail?.headline.multiple ?? -1) - (a.tail?.headline.multiple ?? -1));
+    tailRows.sort((a,b)=>Number(!!a.quoteWarning)-Number(!!b.quoteWarning)||(b.ev.quality??0)-(a.ev.quality??0)||(a.ev.sigmasToBreakeven??99)-(b.ev.sigmasToBreakeven??99));
     return {
       ...base,
       scanned: puts.length,
@@ -193,8 +205,8 @@ export async function huntPuts(args: {
       rows: tailRows.slice(0, 60),
       rejectedSample: evs.filter((e) => !e.passes).slice(0, 40).map((e) => ({ symbol: e.contract.symbol, strike: e.contract.strike, expiration: e.contract.expiration, reasons: e.rejections })),
       rejectionCounts: counts,
-      noTrade: passing.length === 0,
-      noTradeReason: passing.length === 0 ? 'No cheap tail put passed the liquidity and price checks.' : undefined,
+      noTrade:true,
+      noTradeReason:'Tail stress scenarios are research only; no entry signal established.',
     };
   }
 

@@ -336,3 +336,6 @@ contracts at WATCH or better are listed. Research flags only.
 sessions (about 7 seconds); results are cached for 6 hours. A full lab run
 takes about 8 seconds. `CRASH_HISTORY_FIXTURE` (a dataset JSON) is honoured
 only outside production, for local render tests.
+
+## Crash quote safety upgrade
+Live research uses bid/ask and underlying timestamps, standard multiplier, calendar DTE and fractional model time. Thin/stale/closed-market candidates are not actionable WATCH labels. Tail ranking is quality-first and research only. Risk-neutral lognormal OTM is not a real-world probability. Budget includes configured entry fees. Expiration sampling disclosed. Missing-beta or insufficient path projections are unavailable. Historical regression checks added to standard CI.

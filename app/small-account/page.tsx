@@ -62,7 +62,7 @@ function summary(d: Resp): Sentence[] {
   const best = d.rows[0];
   if (best) {
     const need = best.spyDrop != null ? ` (about a ${pctFmt(best.spyDrop, 0)} SPY fall)` : '';
-    out.push({ text: `With ${usd(d.budget, 0)}, the put that needs the smallest fall is the ${best.underlying} $${best.strike} put expiring ${fmtDate(best.expiration)} for ${usd(best.cost, 0)}. It pays off if ${best.underlying} falls ${pctFmt(best.fundDrop ?? 0, 1)} by then${need}.`, tone: 'green' });
+    out.push({ text: `With ${usd(d.budget, 0)}, the put that needs the smallest fall is the ${best.underlying} $${best.strike} put expiring ${fmtDate(best.expiration)} for ${usd(best.cost, 0)}. At expiration it breaks even if ${best.underlying} falls ${pctFmt(best.fundDrop ?? 0, 1)} by then${need}.`, tone: 'green' });
   } else out.push({ text: `No put costs ${usd(d.budget, 0)} or less with a working bid right now.`, tone: 'gray' });
   out.push({ text: 'Every one of these can expire worthless. Only use money you can lose completely.', tone: 'amber' });
   return out;
@@ -266,7 +266,7 @@ export default function SmallAccountPage() {
                     <th className="py-2 pr-2">Put</th>
                     <th className="py-2 pr-2 text-right"><Term k="cost">Cost</Term></th>
                     <th className="py-2 pr-2 text-right">Needs a fall of</th>
-                    <th className="py-2 pr-2 text-right">Chance worthless</th>
+                    <th className="py-2 pr-2 text-right">Model P(OTM)</th>
                     {(['median', 'worstPast', 'worseThanEver'] as const).map((id) => (
                       <th key={id} className={`py-2 pr-2 text-right ${id === 'worseThanEver' ? 'text-tv-red' : ''}`}>{PATH_LABEL[id]}<div className="normal-case font-normal">at expiry</div></th>
                     ))}

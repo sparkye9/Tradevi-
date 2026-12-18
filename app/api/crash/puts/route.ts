@@ -3,7 +3,7 @@ import { rateLimit } from '@/lib/rateLimit';
 import { buildDataset } from '@/lib/crash/providers/dataset';
 import { buildMarketView } from '@/lib/crash/market';
 import { huntPuts } from '@/lib/crash/hunter';
-import { LEAPS_FILTERS, LONG_TERM_FILTERS, SHORT_TERM_FILTERS, TAIL_FILTERS, type NumericFilterKey, type ScreenFilters } from '@/lib/crash/config';
+import { LEAPS_FILTERS, LONG_TERM_FILTERS, SHORT_TERM_FILTERS, TAIL_FILTERS, IMMEDIATE_FILTERS, SELLOFF_FILTERS, EARLY_CRASH_FILTERS, type NumericFilterKey, type ScreenFilters } from '@/lib/crash/config';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -20,14 +20,17 @@ export async function GET(request: Request) {
   if (!SYMBOL_RE.test(symbol)) return NextResponse.json({ error: 'Enter a valid ticker symbol, like SPY or QQQ.' }, { status: 400 });
   const horizon = sp.get('horizon');
   const tail = horizon === 'tail';
-  const filters: ScreenFilters = { ...(horizon === 'long' ? LONG_TERM_FILTERS : horizon === 'leaps' ? LEAPS_FILTERS : tail ? TAIL_FILTERS : SHORT_TERM_FILTERS) };
+  const filters: ScreenFilters = { ...(horizon === 'long' ? LONG_TERM_FILTERS : horizon === 'leaps' ? LEAPS_FILTERS : tail ? TAIL_FILTERS : horizon==='immediate'?IMMEDIATE_FILTERS:horizon==='selloff'?SELLOFF_FILTERS:horizon==='early'?EARLY_CRASH_FILTERS:SHORT_TERM_FILTERS) };
   for (const k of NUM_KEYS) {
     const v = sp.get(k);
     if (v == null || v === '') continue;
     const n = Number(v);
     if (Number.isFinite(n) && n >= 0) filters[k] = n;
   }
-  filters.maxDte = Math.min(filters.maxDte, 900);
+  filters.maxDte=Math.min(filters.maxDte,900);
+  const budget=sp.get('budget'),fee=Number(sp.get('entryFee')??0);
+  if(budget!==null){const n=Number(budget);if(!Number.isFinite(n)||n<=0||n>100000||!Number.isFinite(fee)||fee<0||fee>100)return NextResponse.json({error:'Invalid budget or fee'},{status:400});filters.maxAllInCost=n;filters.entryFeeUsd=fee;}
+  if(filters.minDte>filters.maxDte||filters.minPremium>filters.maxPremium||filters.minAbsDelta>filters.maxAbsDelta)return NextResponse.json({error:'Minimum filter cannot exceed maximum'},{status:400});
   try {
     const data = await buildDataset({ scope: 'live' });
     const market = await buildMarketView(data);

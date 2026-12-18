@@ -13,15 +13,18 @@ import { ViewToggle, useViewMode } from '@/components/crash/ViewMode';
 import Term from '@/components/ui/Term';
 import { huntSummary } from '@/lib/crash/plainEnglish';
 import { LabelBadge, Pill, RegimeBadge, TONE_TEXT, fmtDate, fmtEt, pctFmt, qualityTone, scoreTone, usd } from '@/components/crash/ui';
-import { LEAPS_FILTERS, LONG_TERM_FILTERS, PUT_HUNTER_UNDERLYINGS, SHORT_TERM_FILTERS, TAIL_FILTERS, TAIL_HOLD_DAYS, type NumericFilterKey, type ScreenFilters } from '@/lib/crash/config';
+import { LEAPS_FILTERS, LONG_TERM_FILTERS, IMMEDIATE_FILTERS, SELLOFF_FILTERS, EARLY_CRASH_FILTERS, CRASH_DISCOVERY_SYMBOLS, PUT_HUNTER_UNDERLYINGS, SHORT_TERM_FILTERS, TAIL_FILTERS, TAIL_HOLD_DAYS, type NumericFilterKey, type ScreenFilters } from '@/lib/crash/config';
 import type { HuntResult, HuntRow } from '@/lib/crash/hunter';
 import type { Regime } from '@/lib/crash/regime';
 import { DEFAULT_BUDGET, exposureByGroup, type Position, type RiskBudget } from '@/lib/crash/sizing';
 
-type Horizon = 'short' | 'long' | 'leaps' | 'tail';
+type Horizon = 'short' | 'long' | 'leaps' | 'tail' | 'immediate' | 'selloff' | 'early';
 type HuntResponse = HuntResult & { error?: string; market?: { score: number | null; band: string | null; coverage: number; regime: Regime; insufficient: boolean; why: string[]; asOf: string } };
 
 const HORIZONS: { id: Horizon; label: string; filters: ScreenFilters }[] = [
+  {id:'immediate',label:'Immediate · 0–2 DTE',filters:IMMEDIATE_FILTERS},
+  {id:'selloff',label:'Sell-off · 3–14 DTE',filters:SELLOFF_FILTERS},
+  {id:'early',label:'Early crash · 15–60 DTE',filters:EARLY_CRASH_FILTERS},
   { id: 'short', label: 'Short term · 3–60 DTE', filters: SHORT_TERM_FILTERS },
   { id: 'long', label: 'Long term · 60–120 DTE', filters: LONG_TERM_FILTERS },
   { id: 'leaps', label: 'LEAPS · 120+ DTE', filters: LEAPS_FILTERS },
@@ -170,7 +173,7 @@ function TailTable({ rows, detailed, onOpen, hist }: { rows: HuntRow[]; detailed
           {hist && <th className="py-2 pr-2">History (1 week)</th>}
           {detailed && <th className="py-2 pr-2">−3%/+5 · −5%/+10 · −8%/+15</th>}
           <th className="py-2 pr-2"><Term k="breakeven">Pays off below</Term></th>
-          <th className="py-2 pr-2">Chance worthless</th>
+          <th className="py-2 pr-2">Model P(OTM)</th>
           <th className="py-2 pr-2 hidden sm:table-cell"><Term k="theta">Time cost / day</Term></th>
           {detailed && (
             <>
@@ -204,7 +207,7 @@ function TailBetBanner() {
         <span className="text-sm font-bold text-white">Cheap puts that can multiply in a fear spike. Most expire worthless.</span>
       </div>
       <p className="text-xs text-gray-300 mt-1.5">
-        Ranked by how many times each put could be worth in {TAIL_HOLD_DAYS} days if the index fell 5% and the VIX rose 10 points. That is a model estimate, not a forecast. &ldquo;Chance worthless&rdquo; is 1 − |delta|, the option market&apos;s own rough odds. Only use money you can lose completely.
+        Ranked by quote/liquidity quality and breakeven distance. Stress scenario: in {TAIL_HOLD_DAYS} days the underlying falls 5% and option IV rises 10 points. That is a model estimate, not a forecast. Model P(OTM) is a risk-neutral lognormal approximation at expiry, not real-world odds or probability of loss. Only use money you can lose completely.
       </p>
     </div>
   );
@@ -231,11 +234,11 @@ export default function PutHunterPage() {
     setPositions(load(POS_KEY, [] as Position[]));
   }, []);
 
-  const scan = useCallback(async (sym: string, f: ScreenFilters, h: Horizon) => {
+  const scan = useCallback(async (sym:string,f:ScreenFilters,h:Horizon,risk:RiskBudget=DEFAULT_BUDGET)=>{
     setLoading(true);
     setOpen(null);
     try {
-      const qs = new URLSearchParams({ symbol: sym, horizon: h });
+      const qs=new URLSearchParams({symbol:sym,horizon:h,budget:String(risk.maxRiskPerTrade),entryFee:String(risk.feePerContract)});
       for (const k of Object.keys(f) as (keyof ScreenFilters)[]) qs.set(k, String(f[k]));
       setHist(null);
       setHistLoading(true);
@@ -271,9 +274,9 @@ export default function PutHunterPage() {
   }, [symbol]);
 
   useEffect(() => {
-    scan(symbol, filters, horizon);
+    scan(symbol, filters, horizon,budget);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, horizon]);
+  }, [symbol, horizon,budget.maxRiskPerTrade,budget.feePerContract]);
 
   function chooseHorizon(h: Horizon) {
     const f = HORIZONS.find((x) => x.id === h)!.filters;
@@ -305,8 +308,8 @@ export default function PutHunterPage() {
     const base = data?.rows ?? [];
     if (!histCtx) return base;
     const m = (r: HuntRow) => histCtx.payoffs[r.ev.contract.symbol]?.meanMultiple ?? -1;
-    if (data?.mode === 'tail') return [...base].sort((a, b) => m(b) - m(a));
-    return [...base].sort((a, b) => LABEL_ORDER.indexOf(a.setup.label) - LABEL_ORDER.indexOf(b.setup.label) || m(b) - m(a));
+    if (data?.mode === 'tail') return base;
+    return [...base].sort((a, b) => Number(!!a.quoteWarning)-Number(!!b.quoteWarning)||LABEL_ORDER.indexOf(a.setup.label)-LABEL_ORDER.indexOf(b.setup.label)||m(b)-m(a));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, hist]);
   const exposure = exposureByGroup(positions, budget);
@@ -343,7 +346,7 @@ export default function PutHunterPage() {
 
       <div className="card space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          {PUT_HUNTER_UNDERLYINGS.map((s) => (
+          {CRASH_DISCOVERY_SYMBOLS.map((s) => (
             <button key={s} className={`btn text-xs ${symbol === s ? 'btn-primary' : ''}`} onClick={() => setSymbol(s)}>
               {s}
             </button>
@@ -385,7 +388,7 @@ export default function PutHunterPage() {
               <label className="space-y-1"><span className="label block">Fee per contract $</span><input className="input text-xs w-full" type="number" step={0.05} value={budget.feePerContract} onChange={(e) => updateBudget('feePerContract', Number(e.target.value))} /></label>
             </div>
             <div className="flex gap-2">
-              <button className="btn btn-primary text-xs" onClick={() => scan(symbol, filters, horizon)}>Apply filters</button>
+              <button className="btn btn-primary text-xs" onClick={() => scan(symbol, filters, horizon,budget)}>Apply filters</button>
               <button className="btn text-xs" onClick={() => chooseHorizon(horizon)}>Reset to defaults</button>
             </div>
           </div>
@@ -427,7 +430,7 @@ export default function PutHunterPage() {
           <div className="card !p-0 overflow-hidden">
             <div className="px-4 pt-4 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-tv-muted">
-                {data.scanned} puts scanned across {data.expirationsScanned.length} expirations · {data.passing} passed the filters · showing up to 60
+                {data.scanned} puts scanned across {data.expirationsScanned.length}/{data.expirationsAvailable??data.expirationsScanned.length} eligible expirations · {data.passing} passed the filters · showing up to 60
               </div>
               <div className="text-[11px] text-tv-muted">Source {data.source} · fetched {fmtEt(data.fetchedAt)}</div>
             </div>

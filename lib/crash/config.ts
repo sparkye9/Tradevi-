@@ -144,6 +144,9 @@ export const SHORT_TERM_FILTERS: ScreenFilters = {
   softLiquidity: true,
 };
 
+export const IMMEDIATE_FILTERS: ScreenFilters={...SHORT_TERM_FILTERS,minDte:0,maxDte:2,minPremium:.01,minAbsDelta:.10,minVolume:100,maxSpreadPct:.15,maxSpreadAbs:.03,softLiquidity:false};
+export const SELLOFF_FILTERS: ScreenFilters={...SHORT_TERM_FILTERS,minDte:3,maxDte:14};
+export const EARLY_CRASH_FILTERS: ScreenFilters={...SHORT_TERM_FILTERS,minDte:15,maxDte:60};
 export const LONG_TERM_FILTERS: ScreenFilters = {
   ...SHORT_TERM_FILTERS,
   minPremium: 0.05,
@@ -225,6 +228,7 @@ export const PRICE_SHOCKS = [-0.15, -0.1, -0.05, -0.02, 0, 0.02, 0.05];
 export const IV_SHOCKS = [-10, 0, 5, 10, 20];
 
 export const PUT_HUNTER_UNDERLYINGS = ['SPY', 'QQQ', 'IWM', 'DIA'] as const;
+export const CRASH_DISCOVERY_SYMBOLS=[...PUT_HUNTER_UNDERLYINGS,'XSP','XLF','KRE','SMH','SOXX','HYG','NVDA','TSLA','PLTR','MARA','BITO','IBIT'] as const;
 
 /**
  * Dividend-yield estimates used by the pricing model (continuous yield,

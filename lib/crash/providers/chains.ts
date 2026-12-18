@@ -4,8 +4,10 @@
  * the Options page) rather than a second pipeline. Yahoo's fallback chain has
  * no Greeks and is delayed, so it is never scored here.
  */
-import { fetchChain, fetchTradierQuotes, getToken, tradierGet, type OptionRow } from '../../tradier';
-import { daysToExpiry } from '../pricing';
+import { fetchChain, fetchTradierQuotes, getToken, tradierGet, tradierEpochIso, type OptionRow } from '../../tradier';
+import { yearsToExpiry } from '../pricing';
+import { etWallClock, liveExpirations } from '../../marketData/session';
+import { calendarDte } from '../../optionPicks';
 import type { PutContract } from '../contracts';
 
 export interface ChainFetch {
@@ -14,6 +16,8 @@ export interface ChainFetch {
   underlyingQuoteTime: string | null;
   contracts: PutContract[];
   expirationsScanned: string[];
+  expirationsAvailable?: number;
+  expirationsSkipped?: number;
   source: string;
   fetchedAt: string;
   error?: string;
@@ -56,7 +60,9 @@ export function toContract(o: OptionRow & { last?: number | null; underlying?: s
     type: o.option_type === 'call' ? 'call' : 'put',
     strike: o.strike,
     expiration: o.expiration_date,
-    dte: daysToExpiry(o.expiration_date, now),
+    dte: calendarDte(etWallClock(now).ymd,o.expiration_date),
+    bidTime: tradierEpochIso(o.bid_date),
+    askTime: tradierEpochIso(o.ask_date),
     bid: num(o.bid),
     ask: num(o.ask),
     last: num(o.last),
@@ -76,7 +82,7 @@ export async function fetchPutChains(symbol: string, minDte: number, maxDte: num
   const fetchedAt = now.toISOString();
   const base: ChainFetch = { symbol, underlyingPrice: null, underlyingQuoteTime: null, contracts: [], expirationsScanned: [], source: 'Tradier', fetchedAt, partialErrors: [] };
   const token = getToken();
-  if (!token) return { ...base, error: 'Tradier not connected: set TRADIER_TOKEN on the server to scan live option chains.' };
+  if (!token || process.env.TRADIER_ENV === 'sandbox') return { ...base, error: 'Tradier not connected: set TRADIER_TOKEN on the server to scan live option chains.' };
 
   let expirations: string[];
   try {
@@ -87,10 +93,7 @@ export async function fetchPutChains(symbol: string, minDte: number, maxDte: num
     return { ...base, error: `Tradier expirations failed: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (!expirations.length) return { ...base, error: `No listed options for ${symbol}.` };
-  const inWindow = expirations.filter((d) => {
-    const dte = daysToExpiry(d, now);
-    return dte >= minDte && dte <= maxDte;
-  });
+  const inWindow = liveExpirations([...new Set(expirations)].sort(),now).filter(d=>{const dte=calendarDte(etWallClock(now).ymd,d);return yearsToExpiry(d,now)>0&&dte>=minDte&&dte<=maxDte;});
   // Thin a long window evenly so one request stays within MAX_EXPIRATIONS calls.
   const pick = inWindow.length <= MAX_EXPIRATIONS ? inWindow : inWindow.filter((_, i) => i % Math.ceil(inWindow.length / MAX_EXPIRATIONS) === 0);
 
@@ -106,7 +109,7 @@ export async function fetchPutChains(symbol: string, minDte: number, maxDte: num
       partialErrors.push(`${c.d}: ${c.error}`);
       continue;
     }
-    for (const row of c.rows) contracts.push(toContract(row, symbol, now));
+    for (const row of c.rows) if(row.contract_size===100&&(row.option_type==='put'||row.option_type==='call')&&row.expiration_date===c.d&&Number.isFinite(row.strike)&&row.strike>0) contracts.push(toContract(row,symbol,now));
   }
   if (quotes.sourceError) partialErrors.push(`Quote: ${quotes.sourceError}`);
   return {
@@ -114,8 +117,10 @@ export async function fetchPutChains(symbol: string, minDte: number, maxDte: num
     underlyingPrice: q?.price ?? null,
     underlyingQuoteTime: q?.quoteTime ?? null,
     contracts,
-    expirationsScanned: pick,
+    expirationsScanned: pick.filter(d=>!partialErrors.some(e=>e.startsWith(d+':'))),
+    expirationsAvailable:inWindow.length,
+    expirationsSkipped:inWindow.length-pick.length,
     partialErrors,
-    error: pick.length === 0 ? `No ${symbol} expirations between ${minDte} and ${maxDte} days.` : undefined,
+    error: pick.length === 0 ? `No ${symbol} expirations between ${minDte} and ${maxDte} days.` : !contracts.length&&partialErrors.length?'No valid chains returned; see provider errors':undefined,
   };
 }
