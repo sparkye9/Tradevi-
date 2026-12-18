@@ -93,7 +93,7 @@ export async function fetchPutChains(symbol: string, minDte: number, maxDte: num
     return { ...base, error: `Tradier expirations failed: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (!expirations.length) return { ...base, error: `No listed options for ${symbol}.` };
-  const inWindow = liveExpirations([...new Set(expirations)].sort(),now).filter(d=>{const dte=calendarDte(etWallClock(now).ymd,d);return yearsToExpiry(d,now)>0&&dte>=minDte&&dte<=maxDte;});
+  const inWindow = liveExpirations(Array.from(new Set(expirations)).sort(),now).filter(d=>{const dte=calendarDte(etWallClock(now).ymd,d);return yearsToExpiry(d,now)>0&&dte>=minDte&&dte<=maxDte;});
   // Thin a long window evenly so one request stays within MAX_EXPIRATIONS calls.
   const pick = inWindow.length <= MAX_EXPIRATIONS ? inWindow : inWindow.filter((_, i) => i % Math.ceil(inWindow.length / MAX_EXPIRATIONS) === 0);
 
