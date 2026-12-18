@@ -34,6 +34,7 @@ export interface SmallRow {
   /** The same, expressed as an SPY fall using the fund's beta. */
   spyDrop: number | null;
   chanceWorthless: number | null;
+  quoteWarning?: string | null;
   price: number;
   /** Multiples of the price paid at expiration, and the best intrinsic value on the way. */
   paths: { id: 'median' | 'worstPast' | 'worseThanEver'; atExpiry: number; best: number }[];
@@ -135,6 +136,7 @@ export async function GET(request: Request) {
           spyDrop: fundDrop != null && bta && bta > 0.05 ? fundDrop / bta : null,
           chanceWorthless:!r.quoteWarning&&c.iv!=null?putTerminalOdds(S,c.strike,ask,yearsToExpiry(c.expiration,now),c.iv,s.hunt.riskFree,s.hunt.dividendYield)?.worthless??null:null,
           price: S,
+          quoteWarning:r.quoteWarning,
           paths:b==null?[]:relPaths.filter(p=>p.rel.length>Math.round(c.dte*252/365)).map((p)=>({
             id: p.id,
             atExpiry: putAtExpiry({ S, K: c.strike, dte: c.dte, beta: b, rel: p.rel }) / ask,

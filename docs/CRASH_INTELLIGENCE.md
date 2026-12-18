@@ -342,3 +342,6 @@ Live research uses bid/ask and underlying timestamps, standard multiplier, calen
 
 ## Historical risk research
 7/30/90 calendar-day non-overlapping windows, 3/5/10/20% decline from starting close, 70/30 chronological holdout, training sample counts and Wilson intervals, volatility bucket and held-out Brier score. Descriptive frequencies only; no calibrated forward probability. Current risk calculation excludes older inputs using conservative daily 7-day/weekly 15-day limits, requires completed session and sufficient coverage for actionable research. Dashboard refreshes while visible every three minutes. No background notifications. The command center links to existing bearish GR battle plan; it does not merge its signals into the crash ranking.
+
+## Additional contextual research
+On-demand radar displays dated funding rates, reserve balances, Fed assets, VVIX, semiconductor, Nasdaq, Japan and yen-related market context. Missing series remain unavailable; none is an additional risk-score weight. Payoff calculator uses expiration intrinsic value and user-entered costs. Historical frequency endpoint fetches SPY history directly, independent of full simulator timeline. Institutional positioning, full walk-forward calibration and true archived option profitability remain outstanding.

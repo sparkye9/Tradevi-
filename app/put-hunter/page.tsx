@@ -80,7 +80,7 @@ function SimpleRow({ r, onOpen, hist }: { r: HuntRow; onOpen: () => void; hist: 
     <tr className="border-t border-white/[0.04] hover:bg-white/[0.03] cursor-pointer" onClick={onOpen}>
       <td className="py-2 pr-2"><LabelBadge label={setup.label} /></td>
       <td className="py-2 pr-2 text-white whitespace-nowrap">
-        ${c.strike} put{isPick(r, hist) && <PickTag />}<ThinTag r={r} />
+        ${c.strike} put{isPick(r, hist) && <PickTag />}<ThinTag r={r} />{r.quoteWarning&&<div className="text-[10px] text-tv-amber whitespace-normal max-w-[220px]">{r.quoteWarning}</div>}
         <div className="text-[11px] text-tv-muted">expires {fmtDate(c.expiration)} · {c.dte} days left</div>
       </td>
       <td className="py-2 pr-2 font-mono text-right">{usd(ev.costAtAsk, 0)}</td>
@@ -99,7 +99,7 @@ function Row({ r, onOpen, hist }: { r: HuntRow; onOpen: () => void; hist: HistCt
     <tr className="border-t border-white/[0.04] hover:bg-white/[0.03] cursor-pointer" onClick={onOpen}>
       <td className="py-2 pr-2"><LabelBadge label={setup.label} /></td>
       <td className="py-2 pr-2 font-mono text-white whitespace-nowrap">
-        {c.strike}P <span className="text-tv-muted">{fmtDate(c.expiration)}</span>{isPick(r, hist) && <PickTag />}<ThinTag r={r} />
+        {c.strike}P <span className="text-tv-muted">{fmtDate(c.expiration)}</span>{isPick(r, hist) && <PickTag />}<ThinTag r={r} />{r.quoteWarning&&<div className="text-[10px] text-tv-amber whitespace-normal max-w-[220px]">{r.quoteWarning}</div>}
         <div className="text-[10px] text-tv-muted font-sans">{c.dte} DTE · {ev.moneyness}</div>
       </td>
       <td className="py-2 pr-2 font-mono text-right whitespace-nowrap">{usd(c.bid)} / {usd(c.ask)}<div className="text-[10px] text-tv-muted">mid {usd(ev.mid)}</div></td>
@@ -128,7 +128,7 @@ function TailRow({ r, onOpen, detailed, hist }: { r: HuntRow; onOpen: () => void
   return (
     <tr className="border-t border-white/[0.04] hover:bg-white/[0.03] cursor-pointer" onClick={onOpen}>
       <td className="py-2 pr-2 text-white whitespace-nowrap">
-        {c.underlying} ${c.strike} put{isPick(r, hist) && <PickTag />}<ThinTag r={r} />
+        {c.underlying} ${c.strike} put{isPick(r, hist) && <PickTag />}<ThinTag r={r} />{r.quoteWarning&&<div className="text-[10px] text-tv-amber whitespace-normal max-w-[220px]">{r.quoteWarning}</div>}
         <div className="text-[11px] text-tv-muted">expires {fmtDate(c.expiration)} · {c.dte} days left</div>
       </td>
       <td className="py-2 pr-2 font-mono text-right">{usd(ev.costAtAsk, 0)}<div className="text-[10px] text-tv-muted">ask {usd(c.ask)}</div></td>
@@ -169,7 +169,7 @@ function TailTable({ rows, detailed, onOpen, hist }: { rows: HuntRow[]; detailed
         <tr className="text-right">
           <th className="text-left py-2 pl-4 pr-2"><Term k="put">Contract</Term></th>
           <th className="py-2 pr-2"><Term k="cost">Cost (max loss)</Term></th>
-          <th className="py-2 pr-2">If index −5% and <Term k="vix">VIX</Term> +10</th>
+          <th className="py-2 pr-2">If underlying −5% and IV +10 pts</th>
           {hist && <th className="py-2 pr-2">History (1 week)</th>}
           {detailed && <th className="py-2 pr-2">−3%/+5 · −5%/+10 · −8%/+15</th>}
           <th className="py-2 pr-2"><Term k="breakeven">Pays off below</Term></th>
