@@ -339,3 +339,6 @@ only outside production, for local render tests.
 
 ## Crash quote safety upgrade
 Live research uses bid/ask and underlying timestamps, standard multiplier, calendar DTE and fractional model time. Thin/stale/closed-market candidates are not actionable WATCH labels. Tail ranking is quality-first and research only. Risk-neutral lognormal OTM is not a real-world probability. Budget includes configured entry fees. Expiration sampling disclosed. Missing-beta or insufficient path projections are unavailable. Historical regression checks added to standard CI.
+
+## Historical risk research
+7/30/90 calendar-day non-overlapping windows, 3/5/10/20% decline from starting close, 70/30 chronological holdout, training sample counts and Wilson intervals, volatility bucket and held-out Brier score. Descriptive frequencies only; no calibrated forward probability. Current risk calculation excludes older inputs using conservative daily 7-day/weekly 15-day limits, requires completed session and sufficient coverage for actionable research. Dashboard refreshes while visible every three minutes. No background notifications. The command center links to existing bearish GR battle plan; it does not merge its signals into the crash ranking.
