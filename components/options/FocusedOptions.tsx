@@ -366,19 +366,19 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
   const waiting = (report?.rows ?? []).filter((r) => !pick(r).some((t) => t.side === side && t.active));
 
   return (
-    <section className="max-w-6xl space-y-4">
+    <section className="max-w-6xl min-w-0 w-full space-y-4">
       <header>
         <p className="label">
           {power ? 'Power Hour · entries 14:38, exit by 15:20 ET' : 'Signal desk · 23/5 — regular, pre-market, after-hours and overnight'}
           {report && report.status === 'LIVE' ? ` · now: ${report.sessionLabel} · data: ${report.source}` : ''}
         </p>
-        <h1 className="text-3xl font-bold mt-1">{side === 'call' ? 'Calls' : 'Puts'}</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold mt-1">{side === 'call' ? 'Calls' : 'Puts'}</h1>
         <p className="text-sm text-gray-400 mt-1">
           Finds setups as volume builds — before and with the big buyers and sellers — with entry, stop, two targets and a time exit.
         </p>
       </header>
 
-      <div className="card flex flex-wrap items-end justify-between gap-3">
+      <div className="card flex flex-wrap items-end justify-between gap-3 min-w-0">
         <div>
           <p className="label">Max I&apos;ll pay for 1 contract</p>
           <div className="flex flex-wrap items-center gap-1.5 mt-1">
@@ -387,7 +387,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
                 key={n}
                 onClick={() => onBudget(n)}
                 className={
-                  'px-3 py-1.5 rounded-full text-xs font-semibold border ' +
+                  'px-3 min-h-[44px] rounded-full text-xs font-semibold border ' +
                   (budgetN === n ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'border-tv-border text-gray-300 hover:text-white')
                 }
               >
@@ -399,7 +399,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
               aria-label="Max premium for one contract"
               type="text"
               inputMode="decimal"
-              className="input w-20"
+              className="input !w-20 min-h-[44px]"
               value={budget}
               onChange={(e) => setBudget(e.target.value.replace(/[^0-9.]/g, ''))}
             />
@@ -415,17 +415,17 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         <label className="flex items-center gap-2 text-xs text-gray-400">
           <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Auto refresh
         </label>
-        <button className="btn btn-primary" disabled={loading} onClick={() => void load(true)}>
+        <button className="btn btn-primary min-h-[44px] grow sm:grow-0" disabled={loading} onClick={() => void load(true)}>
           {loading ? 'Scanning…' : 'Refresh scan'}
         </button>
       </div>
 
       <div className="card space-y-2">
         <p className="label">Expiration filter</p>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Expiration filter">
-          {EXPIRY_MODES.map(m => <button key={m.value} aria-pressed={expiryMode === m.value} onClick={() => setExpiryMode(m.value)} className={'px-3 py-2 rounded-lg border text-xs font-semibold ' + (expiryMode === m.value ? 'border-sky-500 text-sky-300 bg-sky-500/10' : 'border-tv-border text-gray-300')}>{m.label}</button>)}
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap" role="group" aria-label="Expiration filter">
+          {EXPIRY_MODES.map(m => <button key={m.value} aria-pressed={expiryMode === m.value} onClick={() => setExpiryMode(m.value)} className={'px-2 py-2 min-h-[44px] rounded-lg border text-xs font-semibold ' + (expiryMode === m.value ? 'border-sky-500 text-sky-300 bg-sky-500/10' : 'border-tv-border text-gray-300')}>{m.label}</button>)}
         </div>
-        <p className="text-xs text-gray-400">{expiryMode === '0dte' ? 'Same-day candidates only: 9:40 AM ET until 60 minutes before the cash close; |delta| ≥ 0.25, volume ≥ 100, spread ≤ 15% and 3¢. No chase.' : expiryMode === '1dte' ? 'Exactly one calendar day until expiration. If tomorrow has no listed expiry, no candidate appears.' : expiryMode === 'next-session' ? 'Expiry on the next exchange trading date (Friday to Monday is normally 3 calendar DTE). No substitution if it is not listed.' : 'All fetched expirations; preference for later expirations and stricter gates for same-day contracts.'}</p>
+        <p className="text-xs text-gray-400">{expiryMode === '0dte' ? 'Confirmed 0DTE entries: 9:40 AM ET to 60 min before close; |delta| ≥ 0.25, volume ≥ 100, spread ≤ 15% and 3¢. Discovery is research only.' : expiryMode === '1dte' ? 'Exactly one calendar day until expiration. If tomorrow has no listed expiry, no candidate appears.' : expiryMode === 'next-session' ? 'Expiry on the next exchange trading date (Friday to Monday is normally 3 calendar DTE). No substitution if it is not listed.' : 'All fetched expirations; preference for later expirations and stricter gates for same-day contracts.'}</p>
         <p className="text-xs text-gray-400">Budget is the quoted ask × 100, before fees. For a one-contract trade, use a single exit; an option can lose its entire premium. Broker cutoffs can be earlier than exchange close.</p>
       </div>
       {error && <p role="alert" className="card text-rose-300">{error}</p>}
@@ -438,7 +438,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       {report?.status === 'UNAVAILABLE' && <p className="card text-sm text-rose-300">{report.message}</p>}
       {report?.quarterlyExpiration && <div className="card text-sm text-amber-300">Quarterly expiration session: opening settlement and closing auction flows may distort volume. Volume alone is not direction; require a price trigger and fresh quotes.</div>}
       <OptionDiscovery side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>
-      {live && !expired && report?.rows.some(r=>r.optionsOpen) && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.length === 0 && <p className="text-xs text-amber-300">No fresh qualified contract within the selected budget and expiration filter. Skipping is a valid outcome.</p>}{watch.map(({symbol,c,spot}) => <div key={c.symbol} className="border-t border-tv-border pt-2"><div className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration} · {expiryLabel(today, c.expiration)}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume} · Spread {((c.ask! - c.bid!) / c.ask! * 100).toFixed(1)}%</span></div><ResearchPanel c={c} spot={spot}/></div>)}</div>}
+      {live && !expired && report?.rows.some(r=>r.optionsOpen) && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.length === 0 && <p className="text-xs text-amber-300">No fresh qualified entry contract in the sampled signal symbols.</p>}{watch.map(({symbol,c,spot}) => <div key={c.symbol} className="border-t border-tv-border pt-2"><div className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration} · {expiryLabel(today, c.expiration)}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume} · Spread {((c.ask! - c.bid!) / c.ask! * 100).toFixed(1)}%</span></div><ResearchPanel c={c} spot={spot}/></div>)}</div>}
       {live && !expired && report?.session === 'REGULAR' && <div className="card space-y-3"><h2 className="font-semibold">Expiration &amp; time-matched volume research</h2><p className="text-xs text-gray-400">Gross strike gamma uses reported open interest and provider Greeks; dealer positioning and direction are unknown. Coverage is of fetched chains, not the whole market. Historical volume requires at least three prior sessions from the same feed.</p>{(report?.rows??[]).filter(r=>rowFresh(r)&&['SPY','QQQ','IWM','XLF'].includes(r.symbol)).map(r=><div key={r.symbol} className="border-t border-tv-border pt-2 text-xs"><b>{r.symbol}</b> · {r.timeMatchedVolume?`${r.timeMatchedVolume.ratio.toFixed(2)}× time-matched volume (${r.timeMatchedVolume.priorSessions} sessions)`:'Time-matched volume unavailable'}{r.gammaResearch?.map(g=><div key={g.expiration} className="mt-1 text-gray-400">{g.expiration} · {Math.round(g.coverage*100)}% gamma coverage · {g.levels.length?g.levels.map(l=>`${money(l.strike)} (${(l.gross/1e6).toFixed(1)}M gross/1%)`).join(' · '):'No valid strike concentration'}</div>)}</div>)}</div>}
       {power && live && report?.session === 'REGULAR' && !powerOpen && (
         <p className="text-xs text-gray-400">Power Hour entries start at 2:38 PM ET. Until then this panel shows the regular session&apos;s plans.</p>

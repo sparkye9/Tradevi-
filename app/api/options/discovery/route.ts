@@ -12,9 +12,10 @@ const pending=new Map<string,Promise<DiscoveryReport>>();
 
 async function scan(group:number, now:Date):Promise<DiscoveryReport> {
   const today=etWallClock(now).ymd;
+  const signal=AbortSignal.timeout(18_000);
   const rows=await Promise.all(DISCOVERY_GROUPS[group].map(async(symbol):Promise<DiscoverySymbol>=>{
     try {
-      const data=await fetchChainsInRange(symbol,{today,minDte:0,maxDte:14,maxExpirations:2,now});
+      const data=await fetchChainsInRange(symbol,{today,minDte:0,maxDte:14,maxExpirations:2,now,signal});
       const contracts=data.rows.map(o=>snapshotContract(o,tradierEpochIso)).filter((c):c is NonNullable<typeof c>=>c!==null);
       return {symbol,count:data.rows.length,contracts,expirations:data.expirations,failures:data.failed.map(f=>f.expiration+': '+f.error),error:data.error??null};
     }catch(e){return {symbol,count:0,contracts:[],expirations:[],failures:[],error:e instanceof Error?e.message:'Chain unavailable'};}

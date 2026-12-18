@@ -6,6 +6,8 @@ import DataUnavailable from '@/components/ui/DataUnavailable';
 import SourceTag from '@/components/ui/SourceTag';
 import TradingViewButton from '@/components/ui/TradingViewButton';
 import type { ChainLeg, ChainResult, ChainRow } from '@/lib/optionChain';
+import { calendarDte } from '@/lib/optionPicks';
+import { etWallClock } from '@/lib/marketData/session';
 
 type Side = 'call' | 'put';
 
@@ -31,9 +33,7 @@ function spreadLabel(pct: number | null): { text: string; cls: string } {
 }
 
 function daysUntil(exp: string): number {
-  // Options stop trading at the 4:00 PM ET close (~20:00 UTC).
-  const close = Date.parse(`${exp}T20:00:00Z`);
-  return Math.max(0, Math.ceil((close - Date.now()) / 86_400_000));
+  return Math.max(0,calendarDte(etWallClock(new Date()).ymd,exp));
 }
 
 function fmtExp(exp: string): string {
@@ -163,11 +163,11 @@ export default function ChainViewer({ picks, initialSide='call' }: { picks: stri
   const showGreeks = data?.hasGreeks ?? false;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 min-w-0">
       {/* Ticker lookup */}
       <div className="card space-y-3">
         <form onSubmit={submit} className="flex gap-2">
-          <div className="relative flex-1 max-w-xs">
+          <div className="relative flex-1 min-w-0 max-w-xs">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-tv-muted" />
             <input
               value={input}
@@ -180,7 +180,7 @@ export default function ChainViewer({ picks, initialSide='call' }: { picks: stri
           </div>
           <button
             type="submit"
-            className="px-4 py-2 rounded-lg text-sm font-semibold bg-tv-purple/80 hover:bg-tv-purple text-white transition-colors"
+            className="px-3 min-h-[44px] shrink-0 rounded-lg text-sm font-semibold bg-tv-purple/80 hover:bg-tv-purple text-white transition-colors"
           >
             Load chain
           </button>
@@ -224,7 +224,7 @@ export default function ChainViewer({ picks, initialSide='call' }: { picks: stri
       ) : data ? (
         <>
           {/* Summary + expiration */}
-          <div className="card flex flex-wrap items-end gap-x-6 gap-y-3">
+          <div className="card min-w-0 flex flex-wrap items-end gap-x-4 sm:gap-x-6 gap-y-3">
             <div>
               <div className="label">Stock</div>
               <div className="text-2xl font-black text-white font-mono">{data.symbol}</div>
@@ -238,7 +238,7 @@ export default function ChainViewer({ picks, initialSide='call' }: { picks: stri
               <select
                 value={data.expiration ?? ''}
                 onChange={(e) => pickExpiration(e.target.value)}
-                className="bg-tv-bg border border-tv-border rounded-lg px-3 py-2 text-white text-sm focus:border-tv-purple outline-none"
+                className="bg-tv-bg border border-tv-border rounded-lg px-3 min-h-[44px] max-w-full text-white text-sm focus:border-tv-purple outline-none"
               >
                 {data.expirations.slice(0, 24).map((exp) => (
                   <option key={exp} value={exp}>
@@ -285,19 +285,19 @@ export default function ChainViewer({ picks, initialSide='call' }: { picks: stri
 
           <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-4">
             {/* Chain table */}
-            <div className="card p-0 overflow-hidden">
+            <div className="card p-0 min-w-0 overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-left text-[10px] uppercase tracking-widest text-tv-muted border-b border-tv-border">
-                      <th className="py-2.5 px-3 font-medium" title="The price you can buy (call) or sell (put) the stock at">Strike</th>
-                      <th className="py-2.5 px-3 font-medium" title="Midpoint between bid and ask, per share">Price</th>
-                      <th className="py-2.5 px-3 font-medium" title="Price × 100 shares">Cost / contract</th>
-                      <th className="py-2.5 px-3 font-medium" title="Stock price needed at expiration to break even">Breakeven</th>
-                      {showGreeks && <th className="py-2.5 px-3 font-medium" title="Approx. option move per $1 stock move">Delta</th>}
+                      <th className="py-2.5 px-2 sm:px-3 font-medium" title="The price you can buy (call) or sell (put) the stock at">Strike</th>
+                      <th className="hidden sm:table-cell py-2.5 px-3 font-medium" title="Midpoint between bid and ask, per share">Price</th>
+                      <th className="py-2.5 px-2 sm:px-3 font-medium" title="Quoted ask × 100 shares">Ask cost</th>
+                      <th className="hidden lg:table-cell py-2.5 px-3 font-medium" title="Stock price needed at expiration to break even">Breakeven</th>
+                      {showGreeks && <th className="py-2.5 px-2 sm:px-3 font-medium" title="Approx. option move per $1 stock move">Delta</th>}
                       <th className="py-2.5 px-3 font-medium hidden md:table-cell" title="Contracts traded today">Volume</th>
                       <th className="py-2.5 px-3 font-medium hidden md:table-cell" title="Contracts currently open">Open int.</th>
-                      <th className="py-2.5 px-3 font-medium" title="Gap between bid and ask — tight is better">Spread</th>
+                      <th className="py-2.5 px-2 sm:px-3 font-medium" title="Gap between bid and ask — tight is better">Spread</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -325,17 +325,17 @@ export default function ChainViewer({ picks, initialSide='call' }: { picks: stri
                               isSel ? 'bg-tv-purple/15' : itm ? 'bg-white/[0.03] hover:bg-white/[0.06]' : 'hover:bg-white/[0.04]'
                             }`}
                           >
-                            <td className="py-2 px-3 font-mono font-bold text-white">
+                            <td className="py-3 px-2 sm:px-3 font-mono font-bold text-white">
                               {usd(row.strike, row.strike % 1 === 0 ? 0 : 2)}
                               {itm && <span className="ml-1.5 text-[9px] font-sans font-semibold text-tv-green/80 align-middle">ITM</span>}
                             </td>
-                            <td className="py-2 px-3 font-mono text-gray-200">{usd(m)}</td>
-                            <td className="py-2 px-3 font-mono text-white">{m == null ? '—' : usd(m * 100, 0)}</td>
-                            <td className="py-2 px-3 font-mono text-gray-300">{usd(be)}</td>
-                            {showGreeks && <td className="py-2 px-3 font-mono text-tv-blue">{leg?.delta != null ? leg.delta.toFixed(2) : '—'}</td>}
+                            <td className="hidden sm:table-cell py-2 px-3 font-mono text-gray-200">{usd(m)}</td>
+                            <td className="py-3 px-2 sm:px-3 font-mono text-white">{leg?.ask==null||leg.ask<=0?'—':usd(leg.ask*100,0)}</td>
+                            <td className="hidden lg:table-cell py-2 px-3 font-mono text-gray-300">{usd(be)}</td>
+                            {showGreeks && <td className="py-3 px-2 sm:px-3 font-mono text-tv-blue">{leg?.delta != null ? leg.delta.toFixed(2) : '—'}</td>}
                             <td className="py-2 px-3 font-mono text-gray-400 hidden md:table-cell">{int(leg?.volume ?? null)}</td>
                             <td className="py-2 px-3 font-mono text-gray-400 hidden md:table-cell">{int(leg?.openInterest ?? null)}</td>
-                            <td className={`py-2 px-3 text-xs font-semibold ${sp.cls}`}>{sp.text}</td>
+                            <td className={`py-3 px-2 sm:px-3 text-xs font-semibold ${sp.cls}`}>{sp.text}</td>
                           </tr>
                         </Fragment>
                       );
@@ -351,7 +351,7 @@ export default function ChainViewer({ picks, initialSide='call' }: { picks: stri
                 </table>
               </div>
               <p className="px-3 py-2 text-[11px] text-tv-muted">
-                Tap a row to see what that contract means. Prices are per share — one contract is 100 shares.
+                Tap a row for the full contract details. The ask cost uses the last reported ask, before fees; verify current quotes. One standard contract is 100 shares.
                 {!showGreeks && ' Delta and theta are not available from this data source; check them on your broker.'}
               </p>
             </div>
@@ -492,4 +492,5 @@ function ContractExplainer({
     </div>
   );
 }
+
 

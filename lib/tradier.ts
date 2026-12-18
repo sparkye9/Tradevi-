@@ -118,12 +118,12 @@ export type OptionRow = {
   };
 };
 
-export async function fetchChain(symbol: string, expiration: string, token: string): Promise<OptionRow[]> {
+export async function fetchChain(symbol: string, expiration: string, token: string, signal?: AbortSignal): Promise<OptionRow[]> {
   const chainData = await tradierGet<{
     options: { option: OptionRow[] | OptionRow } | null;
   }>(
     `/markets/options/chains?symbol=${encodeURIComponent(symbol)}&expiration=${expiration}&greeks=true`,
-    token
+    token, signal
   );
   const raw=chainData.options?.option;
   return Array.isArray(raw)?raw:raw?[raw]:[];
@@ -138,10 +138,10 @@ export function tradierEpochIso(value: number | null | undefined): string | null
 }
 
 /** Open (unexpired) expirations for a symbol, ascending. */
-export async function fetchExpirations(symbol: string, token: string, now = new Date()): Promise<string[]> {
+export async function fetchExpirations(symbol: string, token: string, now = new Date(), signal?: AbortSignal): Promise<string[]> {
   const expData = await tradierGet<{ expirations: { date: string[] | string } | null }>(
     `/markets/options/expirations?symbol=${encodeURIComponent(symbol)}`,
-    token,
+    token, signal,
   );
   const raw = expData.expirations?.date;
   return liveExpirations((Array.isArray(raw) ? raw : raw ? [raw] : []).slice().sort(), now);
@@ -170,20 +170,20 @@ export interface ChainRangeResult {
  */
 export async function fetchChainsInRange(
   symbol: string,
-  opts: { today: string; minDte: number; maxDte: number; notBefore?: string; maxExpirations?: number; now?: Date },
+  opts: { today: string; minDte: number; maxDte: number; notBefore?: string; maxExpirations?: number; now?: Date; signal?: AbortSignal },
 ): Promise<ChainRangeResult> {
   const token = getToken();
   if (!token) return { rows: [], expirations: [], failed: [], error: 'Tradier not connected (TRADIER_TOKEN missing)' };
   let all: string[];
   try {
-    all = await fetchExpirations(symbol, token, opts.now);
+    all = await fetchExpirations(symbol, token, opts.now, opts.signal);
   } catch (e) {
     return { rows: [], expirations: [], failed: [], error: `Tradier expirations failed: ${String(e)}` };
   }
   const expirations = all
     .filter((e) => dte(opts.today, e) >= opts.minDte && dte(opts.today, e) <= opts.maxDte && (!opts.notBefore || e > opts.notBefore))
     .slice(0, opts.maxExpirations ?? 6);
-  const settled = await Promise.allSettled(expirations.map((e) => fetchChain(symbol, e, token)));
+  const settled = await Promise.allSettled(expirations.map((e) => fetchChain(symbol, e, token, opts.signal)));
   const rows: OptionRow[] = [];
   const failed: ChainRangeResult['failed'] = [];
   settled.forEach((r, i) => (r.status === 'fulfilled' ? rows.push(...r.value) : failed.push({ expiration: expirations[i], error: String(r.reason) })));
