@@ -2,9 +2,9 @@ import { tapeActivity, type ActivitySummary, type TapeActivity } from '@/lib/act
 import { NextResponse } from 'next/server';
 import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet, type TradierContract } from '@/lib/tradier';
 import { rateLimit } from '@/lib/rateLimit';
-import { etWallClock, regularCloseMinutes } from '@/lib/marketData/session';
+import { etWallClock, regularCloseMinutes, isQuarterlyExpiration } from '@/lib/marketData/session';
 import { boatsCalloutSession, calloutSession, inCalloutSession, type CalloutSessionKind } from '@/lib/overnightSession';
-import { MIN_PICK_DELTA, pickContracts } from '@/lib/optionPicks';
+import { MIN_PICK_DELTA, pickContracts, canOpenPlan } from '@/lib/optionPicks';
 import { REGISTRY } from '@/lib/overnightSwing/hours';
 import { OVERNIGHT_EXIT_MINUTE, PREMARKET_SCAN_START, scanPaused } from '@/lib/scanHours';
 import { TIINGO_REFRESH_S, TIINGO_SYMBOLS, fetchTiingoOvernightBars, tiingoKey } from '@/lib/marketData/tiingo';
@@ -14,12 +14,13 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
-const SYMBOLS = ['SPY', 'QQQ', 'IWM', 'NVDA', 'TSLA', 'AMD', 'AAPL', 'META', 'MSFT', 'AMZN', 'PLTR', 'IBIT', 'MARA', 'RIOT', 'CLSK'];
+const SYMBOLS = ['SPY', 'QQQ', 'IWM', 'XLF', 'NVDA', 'TSLA', 'AMD', 'AAPL', 'META', 'MSFT', 'AMZN', 'PLTR', 'IBIT', 'MARA', 'RIOT', 'CLSK'];
+const CORE_PREP = new Set(['SPY', 'QQQ', 'IWM', 'XLF']);
 const DEFAULT_REFRESH_S = 30;
 const POWER_START = 878; // 14:38 ET
 const POWER_EXIT = 920; // 15:20 ET
-const QUOTE_MAX_AGE_S = 90;
-const BAR_MAX_AGE_S = 180;
+const QUOTE_MAX_AGE_S = 45;
+const BAR_MAX_AGE_S = 90;
 // Pre-market, after-hours and overnight trade thinly: a minute can pass with no print.
 const EXT_QUOTE_MAX_AGE_S = 300;
 const EXT_BAR_MAX_AGE_S = 600;
@@ -48,6 +49,7 @@ export interface ScanRow {
   contracts: { call: TradierContract[]; put: TradierContract[] };
   /** Options tradable for this symbol right now (regular session, or the 7:30–9:25 ET extended options session for broker-eligible symbols). */
   optionsOpen?: boolean;
+  watchContracts?: { call: TradierContract[]; put: TradierContract[] };
 }
 
 export interface ScanReport {
@@ -62,6 +64,7 @@ export interface ScanReport {
   /** A row's price older than this (checked when viewed, not only when scanned) means no acting on it. */
   maxDataAgeSec: number;
   sessionDate: string | null;
+  quarterlyExpiration?: boolean;
   sessionLabel: string;
   message: string;
   asOf: string;
@@ -104,7 +107,8 @@ async function scan(now: Date): Promise<ScanReport> {
     session: sess.kind,
     optionsOpen: regular,
     refreshSec: tiingo ? TIINGO_REFRESH_S : DEFAULT_REFRESH_S,
-    maxDataAgeSec: regular ? BAR_MAX_AGE_S : EXT_BAR_MAX_AGE_S,
+    maxDataAgeSec: regular ? QUOTE_MAX_AGE_S : EXT_QUOTE_MAX_AGE_S,
+    quarterlyExpiration: isQuarterlyExpiration(date),
     sessionDate: date,
     sessionLabel: SESSION_NAME[sess.kind],
     asOf: now.toISOString(),
@@ -157,6 +161,9 @@ async function scan(now: Date): Promise<ScanReport> {
         contracts: { call: [], put: [] },
         optionsOpen: regular || (extOptions && !!REGISTRY[symbol]?.extendedHours),
       };
+      const fetchOptions = () => fetchTradierOptions(symbol, { minDelta: MIN_PICK_DELTA, maxDelta: 0.7, pennyMode: true });
+      // Start core chain requests concurrently with bar reads, before a trigger is confirmed.
+      const prefetch = row.optionsOpen && CORE_PREP.has(symbol) ? fetchOptions().catch(() => null) : null;
       try {
         const provider = tiingo ? 'Tiingo BOATS' : 'Tradier';
         let fetched: PlanBar[];
@@ -192,7 +199,7 @@ async function scan(now: Date): Promise<ScanReport> {
           row.quoteTime = new Date((last.time + 60) * 1000).toISOString();
           quoteAge = lastBarAge;
         }
-        row.fresh = quoteAge >= 0 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
+        row.fresh = quoteAge >= -5 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
         row.tape = tapeActivity(bars);
         // Backtested live rule set (see LIVE_PLAN) for every session, Power Hour included.
         const both = (opts: Parameters<typeof planTrades>[2]) => {
@@ -207,15 +214,33 @@ async function scan(now: Date): Promise<ScanReport> {
             : 'Scanning — no open setup right now'
           : `Data not fresh (quote ${Number.isFinite(quoteAge) ? Math.round(quoteAge) + 's' : 'missing'}, last bar ${Math.round(lastBarAge)}s old) — do not act on active plans`;
 
-        const activeSides = row.optionsOpen && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => t.active).map((t) => t.side)) : new Set<string>();
-        if (activeSides.size) {
-          const chain = await fetchTradierOptions(symbol, { minDelta: MIN_PICK_DELTA, maxDelta: 0.7, pennyMode: true });
-          if (!chain.sourceError) {
+        const activeSides = row.optionsOpen && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => canOpenPlan(t, row.price, new Date())).map((t) => t.side)) : new Set<string>();
+        if (prefetch || activeSides.size) {
+          const chain = (prefetch ? await prefetch : null) ?? (activeSides.size ? await fetchOptions() : null);
+          const checkedAt = new Date();
+          const quoteAgeNow = row.quoteTime ? (checkedAt.getTime() - Date.parse(row.quoteTime)) / 1000 : Infinity;
+          const barAgeNow = checkedAt.getTime() / 1000 - (last.time + 60);
+          row.fresh = row.fresh && quoteAgeNow >= -5 && quoteAgeNow <= maxQuoteAge && barAgeNow <= maxBarAge;
+          if (!row.fresh) row.reason = 'Underlying data aged during the scan — no actionable contract.';
+          if (chain && !chain.sourceError && row.fresh) {
             row.activity = chain.activity ?? null;
-            // Each contract's bid and ask must be timestamped within 2 min (5 min in the thinner extended session).
-            const fresh = { now, maxAgeSec: regular ? 120 : 300 };
-            if (activeSides.has('call')) row.contracts.call = pickContracts(chain.contracts, 'call', date, optionsCloseMin - clock.minutes, fresh);
-            if (activeSides.has('put')) row.contracts.put = pickContracts(chain.contracts, 'put', date, optionsCloseMin - clock.minutes, fresh);
+            const fresh = { now: checkedAt, maxAgeSec: regular ? 60 : 180 };
+            const checkedClock = etWallClock(checkedAt);
+            const minutesLeft = checkedClock.ymd === date ? optionsCloseMin - checkedClock.minutes : 0;
+            const open = minutesLeft > 0 && (regular || checkedClock.minutes >= 450);
+            if (open) {
+              const watch = {
+                call: pickContracts(chain.contracts, 'call', date, minutesLeft, fresh),
+                put: pickContracts(chain.contracts, 'put', date, minutesLeft, fresh),
+              };
+              if (CORE_PREP.has(symbol)) row.watchContracts = watch;
+              for (const side of ['call', 'put'] as const) {
+                if (activeSides.has(side) && row.trades.concat(row.powerTrades).some(t => t.side === side && canOpenPlan(t, row.price, checkedAt))) row.contracts[side] = watch[side];
+              }
+            }
+            if (chain.failedExpirations?.length) row.reason += ' · Partial chain: ' + chain.failedExpirations.join(', ');
+          } else if (chain?.sourceError) {
+            row.reason += ' · ' + chain.sourceError;
           }
         }
       } catch (e) {

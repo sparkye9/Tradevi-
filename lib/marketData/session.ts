@@ -59,6 +59,25 @@ export function etWallClock(d: Date): { ymd: string; minutes: number } {
   return { ymd: `${p.year}-${p.month}-${p.day}`, minutes: Number(p.hour) * 60 + Number(p.minute) };
 }
 
+/** Convert a New York daytime wall clock to UTC, with DST and date validation. */
+export function etDaytimeMs(ymd: string, minute: number): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd) || !Number.isInteger(minute) || minute < 360 || minute > 1080) return NaN;
+  const midnight = Date.parse(ymd + 'T00:00:00Z');
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== ymd) return NaN;
+  const guess = midnight + minute * 60_000;
+  const wall = etWallClock(new Date(guess));
+  return wall.ymd === ymd ? guess + (minute - wall.minutes) * 60_000 : NaN;
+}
+
+/** Quarterly expiration session (prior trading day if the third Friday is closed). */
+export function isQuarterlyExpiration(ymd: string): boolean {
+  if (!/^\d{4}-(03|06|09|12)-\d{2}$/.test(ymd)) return false;
+  const first = ymd.slice(0, 8) + '01';
+  let thirdFriday = addDays(first, (5 - weekdayOf(first) + 7) % 7 + 14);
+  if (!isEquityTradingDay(thirdFriday)) thirdFriday = previousTradingDay(thirdFriday);
+  return ymd === thirdFriday;
+}
+
 function addDays(ymd: string, n: number): string {
   const [y, m, d] = ymd.split('-').map(Number);
   const t = new Date(Date.UTC(y, m - 1, d + n));

@@ -4,9 +4,10 @@ import Link from 'next/link';
 import MarketWatch from '@/components/options/MarketWatch';
 import ChainViewer from '@/components/options/ChainViewer';
 import { ActivityMetrics, TapeMetrics } from '@/components/options/ActivityMetrics';
+import { etWallClock } from '@/lib/marketData/session';
 import type { PlannedTrade, TradeStatus } from '@/lib/tradePlan';
 import type { ScanReport, ScanRow } from '@/app/api/options/callouts/route';
-import { cheapestCost, contractForBudget } from '@/lib/optionPicks';
+import { cheapestCost, contractForBudget, canOpenPlan, hasFreshContractQuote } from '@/lib/optionPicks';
 
 type Side = 'call' | 'put';
 
@@ -87,7 +88,7 @@ function nextStep(t: PlannedTrade): string {
 }
 
 const BUDGET_KEY = 'tradevi.optionBudget';
-const BUDGET_CHIPS = [10, 25, 50, 100, 250];
+const BUDGET_CHIPS = [10, 20, 25, 35, 50, 100, 250];
 
 function readBudget(): string {
   try {
@@ -117,9 +118,13 @@ function TradeCard({
   sessionLabel: string;
 }) {
   const up = t.side === 'call';
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-  const c = t.active ? contractForBudget(row.contracts[t.side], budget, today) : null;
-  const cheapest = cheapestCost(row.contracts[t.side]);
+  const current = new Date();
+  const today = etWallClock(current).ymd;
+  const quoteGate = { now: current, maxAgeSec: sessionLabel === 'Regular session' ? 60 : 180 };
+  const entryAllowed = live && row.fresh && canOpenPlan(t, row.price, current);
+  const eligible = entryAllowed ? row.contracts[t.side].filter(c => hasFreshContractQuote(c, quoteGate)) : [];
+  const c = contractForBudget(eligible, budget, today);
+  const cheapest = cheapestCost(eligible);
   const stale = live && t.active && !row.fresh;
   // Per-row options window (e.g. the 7:30–9:25 ET extended options session for eligible ETFs).
   optionsOpen = row.optionsOpen ?? optionsOpen;
@@ -192,10 +197,12 @@ function TradeCard({
 
       {t.active && optionsOpen && (
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-sm">
-          {c ? (
+          {!entryAllowed ? (
+            <p className="text-xs text-amber-300">No new entry — setup is stale, already advanced, or outside the entry zone. Existing position management only; do not chase.</p>
+          ) : c ? (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="col-span-2 sm:col-span-1">
-                <p className="label">Contract to buy</p>
+                <p className="label">Candidate · only at entry trigger</p>
                 <b>
                   {money(c.strike)} {c.type} · {c.expiration}
                 </b>
@@ -333,6 +340,11 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       Number(!contractForBudget(a.row.contracts[side], budgetN)) - Number(!contractForBudget(b.row.contracts[side], budgetN)) ||
       Date.parse(b.t.createdAt) - Date.parse(a.t.createdAt),
   );
+  const watch = (live && !expired ? report?.rows ?? [] : []).flatMap(r => {
+    if (!rowFresh(r) || !r.optionsOpen || !r.watchContracts) return [];
+    const c = contractForBudget(r.watchContracts[side], budgetN, report?.sessionDate ?? undefined, { now: new Date(now), maxAgeSec: report?.session === 'REGULAR' ? 60 : 180 });
+    return c ? [{ symbol: r.symbol, c }] : [];
+  });
   const waiting = (report?.rows ?? []).filter((r) => !pick(r).some((t) => t.side === side && t.active));
 
   return (
@@ -398,6 +410,8 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         </div>
       )}
       {report?.status === 'UNAVAILABLE' && <p className="card text-sm text-rose-300">{report.message}</p>}
+      {report?.quarterlyExpiration && <div className="card text-sm text-amber-300">Quarterly expiration session: opening settlement and closing auction flows may distort volume. Volume alone is not direction; require a price trigger and fresh quotes.</div>}
+      {watch.length > 0 && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.map(({symbol,c}) => <div key={c.symbol} className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume}</span></div>)}</div>}
       {power && live && report?.session === 'REGULAR' && !powerOpen && (
         <p className="text-xs text-gray-400">Power Hour entries start at 2:38 PM ET. Until then this panel shows the regular session&apos;s plans.</p>
       )}

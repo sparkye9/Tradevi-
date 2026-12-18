@@ -6,6 +6,7 @@
 import type { OptionRow } from '../tradier';
 import { bsPrice, yearsToExpiry } from './blackScholes';
 import { daysBetween, roundToTick } from './hours';
+import { etDaytimeMs } from '../marketData/session';
 
 export const NO_CONTRACT_MESSAGE = 'NO QUALIFYING CONTRACT — PRESERVE CAPITAL.';
 export const BUDGETS = [10, 20, 30, 35, 40, 50, 75, 100] as const;
@@ -116,6 +117,7 @@ export function evaluateContract(
   if (ask < bid) return { reject: 'crossed market' };
   const bt = o.bid_date, at = o.ask_date;
   if (!(typeof bt === 'number' && bt > 0 && typeof at === 'number' && at > 0)) return { reject: 'missing quote timestamp' };
+  if (Math.max(bt, at) > ctx.now.getTime() + 5000) return { reject: 'future quote timestamp' };
   const age = (ctx.now.getTime() - Math.min(bt, at)) / 1000;
   if (age > r.maxQuoteAgeSec) return { reject: `stale quote (> ${r.maxQuoteAgeSec}s)` };
   const delta = o.greeks?.delta;
@@ -227,14 +229,15 @@ export interface Scenario {
 
 /**
  * THEORETICAL bear / neutral / bull outcomes at the planned exit (exitDate
- * 9:45 ET ≈ 14:45 UTC), using the contract's IV and a one-standard-deviation
+ * 9:45 ET), using the contract's IV and a one-standard-deviation
  * implied move over the holding time, applied as a CHANGE to today's market
  * mid. Exit value is reduced by half the current spread (you sell at the
  * bid). Not a forecast, not a promise.
  */
 export function scenarios(c: ContractCandidate, spot: number, now: Date, exitDate: string): Scenario[] | null {
   if (!c.iv || !(c.iv > 0) || !(spot > 0)) return null;
-  const exitAt = new Date(exitDate + 'T14:45:00Z');
+  const exitAt = new Date(etDaytimeMs(exitDate, 9 * 60 + 45));
+  if (!Number.isFinite(exitAt.getTime()) || exitAt <= now) return null;
   const holdYears = Math.max(1 / (365 * 24), (exitAt.getTime() - now.getTime()) / (365 * 86_400_000));
   const sigmaMove = c.iv * Math.sqrt(holdYears);
   const tExit = yearsToExpiry(exitAt, c.expiration);

@@ -1,5 +1,5 @@
 import { summarizeActivity, type ActivitySummary } from './activity';
-import { liveExpirations } from './marketData/session';
+import { etWallClock, liveExpirations } from './marketData/session';
 // lib/tradier.ts — Tradier API options fetcher
 
 export interface TradierContract {
@@ -28,6 +28,7 @@ export interface TradierOptionsResult {
   sourceError?: string;
   source: string;
   lastUpdated: string;
+  failedExpirations?: string[];
 }
 
 export interface TradierOptionsFilter {
@@ -225,7 +226,7 @@ export async function fetchTradierOptions(
 
   // Penny mode: the nearest PENNY_EXPIRATIONS expirations within 14 calendar days (cheap contracts
   // often sit one or two weeklies out); otherwise the nearest expiration only.
-  const todayEt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const todayEt = etWallClock(new Date()).ymd;
   const near = expirations.filter((e) => dte(todayEt, e) <= 14);
   const expirationsToFetch = filter?.pennyMode ? (near.length ? near : expirations).slice(0, PENNY_EXPIRATIONS) : [expirations[0]];
 
@@ -234,10 +235,10 @@ export async function fetchTradierOptions(
   const allOptions: OptionRow[] = [];
   for (const s of settled) if (s.status === 'fulfilled') allOptions.push(...s.value);
   // In penny mode one failed expiration is tolerated; with a single expiration it is an error.
-  if (expirationsToFetch.length === 1 && settled[0].status === 'rejected') {
+  if (settled.every((r) => r.status === 'rejected')) {
     return {
       contracts: [],
-      sourceError: `Tradier chain fetch failed: ${String(settled[0].reason)}`,
+      sourceError: `Tradier chain fetch failed: ${settled.map((r) => r.status === 'rejected' ? String(r.reason) : '').join('; ')}`,
       source: 'Tradier',
       lastUpdated: now,
     };
@@ -255,7 +256,7 @@ export async function fetchTradierOptions(
     const volume = opt.volume ?? null;
     const oi = opt.open_interest ?? null;
 
-    if (delta === null) continue;
+    if (delta === null || !Number.isFinite(delta)) continue;
     const absDelta = Math.abs(delta);
     if (absDelta < minDelta || absDelta > maxDelta) continue;
     // Missing liquidity data is a rejection, not a pass.
@@ -284,7 +285,7 @@ export async function fetchTradierOptions(
       openInterest: oi,
       bid: opt.bid ?? null,
       ask: opt.ask ?? null,
-      greeksUpdated: opt.greeks?.updated_at ?? now,
+      greeksUpdated: opt.greeks?.updated_at ?? '',
       bidTime: epochIso(opt.bid_date),
       askTime: epochIso(opt.ask_date),
     });
@@ -292,7 +293,7 @@ export async function fetchTradierOptions(
 
   contracts.sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0));
 
-  return { contracts, source: 'Tradier', lastUpdated: now, activity:summarizeActivity(allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,side:o.option_type==='call'?'call':'put',expiration:o.expiration_date,volume:o.volume??null,openInterest:o.open_interest??null,bid:o.bid??null,ask:o.ask??null}))) };
+  return { contracts, source: 'Tradier', lastUpdated: now, failedExpirations: expirationsToFetch.filter((_, i) => settled[i].status === 'rejected'), activity:summarizeActivity(allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,side:o.option_type==='call'?'call':'put',expiration:o.expiration_date,volume:o.volume??null,openInterest:o.open_interest??null,bid:o.bid??null,ask:o.ask??null}))) };
 }
 
 type QuoteRow = {

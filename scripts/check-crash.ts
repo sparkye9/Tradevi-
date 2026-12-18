@@ -5,6 +5,8 @@
  * Run: npx tsx scripts/check-crash.ts
  */
 import { americanPrice, blackScholes, impliedVolAmerican, yearsToExpiry, daysToExpiry } from '../lib/crash/pricing';
+import { yearsToExpiry as swingYearsToExpiry } from '../lib/overnightSwing/blackScholes';
+import { etDaytimeMs, isQuarterlyExpiration } from '../lib/marketData/session';
 import { PointInTime, type Bar, type LevelSeries, type MarketDataset } from '../lib/crash/series';
 import { computeRiskScore, riskAcceleration } from '../lib/crash/riskScore';
 import { classifyRegime, regimeFacts } from '../lib/crash/regime';
@@ -62,6 +64,9 @@ check('expiry and past expiry clamp to zero', minutesToExpiry('2026-12-17', '202
 check('rounded days use same close as year fraction', daysToExpiry('2026-12-17', new Date('2026-12-17T20:45:00Z')) === 1 && daysToExpiry('2026-12-17', new Date('2026-12-17T21:00:00Z')) === 0);
 check('invalid dates are rejected', minutesToExpiry('2026-02-30', '2026-02-28T12:00:00Z') === 0 && daysToExpiry('bad-date', new Date('2026-12-17T20:45:00Z')) === 0);
 
+check('overnight pricing shares summer expiry clock', near(swingYearsToExpiry(new Date('2026-07-17T19:45:00Z'), '2026-07-17') * 365 * 24 * 60, 15, 1e-9));
+check('overnight 9:45 ET converts in winter and summer', etDaytimeMs('2026-12-18', 585) === Date.parse('2026-12-18T14:45:00Z') && etDaytimeMs('2026-07-17', 585) === Date.parse('2026-07-17T13:45:00Z'));
+check('quarterly expiration recognizes Dec 18 and holiday-adjusted June 18', isQuarterlyExpiration('2026-12-18') && isQuarterlyExpiration('2026-06-18') && !isQuarterlyExpiration('2026-12-17'));
 // ─── Synthetic dataset ──────────────────────────────────────────────────────
 function rng(seed: number) {
   let s = seed >>> 0;

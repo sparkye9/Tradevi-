@@ -4,6 +4,8 @@
  * quote. European exercise, no dividends — an approximation for American
  * equity/ETF options over a horizon of hours to days.
  */
+import { yearsToExpiry as cashYearsToExpiry } from '../crash/pricing';
+
 export const RISK_FREE = 0.04;
 
 function erf(x: number): number {
@@ -33,8 +35,7 @@ export function bsDelta(type: 'call' | 'put', spot: number, strike: number, year
   return type === 'call' ? normCdf(d1) : normCdf(d1) - 1;
 }
 
-/** Years from `from` to 4:00 PM ET on expiration day (approximated as 21:00 UTC). */
+/** Years to the standard New York cash close, shared with crash pricing. */
 export function yearsToExpiry(from: Date, expiration: string): number {
-  const exp = Date.parse(expiration + 'T21:00:00Z');
-  return Math.max(0, (exp - from.getTime()) / (365 * 86_400_000));
+  return cashYearsToExpiry(expiration, from);
 }

@@ -4,8 +4,9 @@
  * card must show the best contract that fits.
  * Run: npx tsx scripts/check-option-picks.ts
  */
-import { cheapestCost, contractForBudget, pickContracts } from '../lib/optionPicks';
+import { cheapestCost, contractForBudget, pickContracts, canOpenPlan } from '../lib/optionPicks';
 import type { TradierContract } from '../lib/tradier';
+import type { PlannedTrade } from '../lib/tradePlan';
 
 let failed = 0;
 function check(name: string, cond: boolean, extra?: unknown) {
@@ -71,6 +72,20 @@ const chain = [
   check('fresh: drops missing quote timestamps', !ok.includes(102));
 }
 
+{
+  const crowded = Array.from({length: 60}, (_, i) => c({symbol: 'expensive' + i, delta: 0.6, bid: 2, ask: 2.02}));
+  crowded.push(c({symbol: 'affordable', delta: 0.21, bid: 0.09, ask: 0.10}));
+  check('budget search does not truncate affordable contracts', contractForBudget(pickContracts(crowded, 'call', TODAY, 240), 10, TODAY)?.symbol === 'affordable');
+  check('cheap 50% spread rejected', pickContracts([c({bid: 0.05, ask: 0.10})], 'call', TODAY, 240).length === 0);
+  const now = new Date('2026-12-08T15:00:00Z');
+  const plan = {active: true, status: 'SETUP', side: 'call', entry: 100, stop: 99, events: []} as unknown as PlannedTrade;
+  check('near-entry setup eligible', canOpenPlan(plan, 100.1, now));
+  check('chased price blocked', !canOpenPlan(plan, 100.5, now));
+  check('runner blocked for new entry', !canOpenPlan({...plan,status:'T1 HIT'},100,now));
+  const entered = {...plan, status:'ENTERED' as const, events: [{type:'ENTRY' as const, at:'2026-12-08T14:59:00Z', price:100, note:''}]};
+  check('recent entry near trigger eligible', canOpenPlan(entered,100.1,now));
+  check('old entry blocked', !canOpenPlan(entered,100.1,new Date('2026-12-08T15:05:00Z')));
+}
 if (failed) {
   console.error(`\n${failed} check(s) failed`);
   process.exit(1);

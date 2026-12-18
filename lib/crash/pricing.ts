@@ -13,7 +13,7 @@
  * of this models liquidity, so outputs are estimates, never executable prices.
  */
 
-import { etWallClock, regularCloseMinutes } from '../marketData/session';
+import { etDaytimeMs, regularCloseMinutes } from '../marketData/session';
 
 export type OptionType = 'put' | 'call';
 
@@ -171,16 +171,7 @@ export function impliedVolAmerican(p: Omit<PricingInput, 'sigma'>, target: numbe
  * conservative regular cash close, not a broker-specific liquidation deadline.
  */
 function expirationCloseMs(expiration: string): number {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiration)) return NaN;
-  const midnight = Date.parse(`${expiration}T00:00:00Z`);
-  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== expiration) return NaN;
-  const closeMin = regularCloseMinutes(expiration);
-  // Treat the ET wall time as UTC for a first guess; at 13:00 or 16:00
-  // this is always the same calendar day in New York, even across DST.
-  const guess = midnight + closeMin * 60_000;
-  const wall = etWallClock(new Date(guess));
-  if (wall.ymd !== expiration) return NaN;
-  return guess + (closeMin - wall.minutes) * 60_000;
+  return etDaytimeMs(expiration, regularCloseMinutes(expiration));
 }
 
 /** Year fraction to the expiration date's regular New York cash close. */
