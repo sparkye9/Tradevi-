@@ -5,7 +5,7 @@ import type {ScanReport} from '@/app/api/options/callouts/route';
 import type {GRStage} from '@/lib/grStrategy';
 import type {ExpiryMode} from '@/lib/optionPicks';
 import {rankGRContracts,GR_ASSUMED_ROUND_TRIP_FEE} from '@/lib/grContracts';
-import {etWallClock} from '@/lib/marketData/session';
+import {viewGRStage} from '@/lib/grAlertView';
 const money=(n:number)=>'$'+n.toFixed(2);
 const et=(s:string)=>new Date(s).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'});
 const stages:GRStage[]=['CONFIRMED','READY','DEVELOPING','MISSED','INVALIDATED'];
@@ -17,11 +17,7 @@ export default function GRStrategyPanel({report,side,budget,mode,nowMs,expired,p
     const fresh=report?.status==='LIVE'&&!expired&&row.fresh&&row.quoteTime!=null&&ts-Date.parse(row.quoteTime)<=report.maxDataAgeSec*1000&&ts-Date.parse(row.quoteTime)>=-5000;
     return (row.gr?.signals??[]).filter(s=>s.side===side&&(!power||s.powerHour)).map(signal=>{
       const activeFresh=fresh&&ts-Date.parse(signal.stageAt)>=-5000;
-      const staleConfirmation=signal.stage==='CONFIRMED'&&ts-Date.parse(signal.stageAt)>120000;
-      const sign=signal.side==='call'?1:-1,risk=Math.abs(signal.entry-signal.stop);
-      const invalid=activeFresh&&row.price!=null&&sign*(row.price-signal.stop)<=0;
-      const chased=signal.stage==='CONFIRMED'&&row.price!=null&&sign*(row.price-signal.entry)>risk*.35;
-      const stage:GRStage=!activeFresh||staleConfirmation||chased?'MISSED':invalid?'INVALIDATED':signal.stage;
+      const stage=viewGRStage(signal,row.price,activeFresh,ts);
       return {row,signal,stage,fresh:activeFresh};
     });
   }).sort((a,b)=>stages.indexOf(a.stage)-stages.indexOf(b.stage)||b.signal.stageAt.localeCompare(a.signal.stageAt)),[report,side,power,ts,expired]);
