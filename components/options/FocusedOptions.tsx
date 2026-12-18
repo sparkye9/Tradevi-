@@ -4,6 +4,8 @@ import Link from 'next/link';
 import MarketWatch from '@/components/options/MarketWatch';
 import ChainViewer from '@/components/options/ChainViewer';
 import { ActivityMetrics, TapeMetrics } from '@/components/options/ActivityMetrics';
+import { optionResearch } from '@/lib/intradayOptionResearch';
+import type { TradierContract } from '@/lib/tradier';
 import { etWallClock } from '@/lib/marketData/session';
 import type { PlannedTrade, TradeStatus } from '@/lib/tradePlan';
 import type { ScanReport, ScanRow } from '@/app/api/options/callouts/route';
@@ -98,6 +100,13 @@ function readBudget(): string {
     /* storage blocked — use the default */
   }
   return '25';
+}
+
+function ResearchPanel({c,spot,target}:{c:TradierContract;spot:number|null;target?:number}){
+  const [open,setOpen]=useState(false);
+  if(spot==null)return null;
+  const data=open?optionResearch(c,spot,new Date(),target):null;
+  return <div className="mt-2 text-xs"><button className="underline text-sky-300" onClick={()=>setOpen(v=>!v)}>{open?'Hide':'Show'} 5/15/30-minute premium scenarios</button>{open&&(data?<div className="mt-2 space-y-2"><p className="text-gray-400">Theoretical only · fitted IV {(data.modelIv*100).toFixed(1)}% · 30-min implied move {money(data.expectedMove30)} · 25% relative IV crush stress · assumed fees $0.10 round trip. Not a fill or forecast.</p><div className="overflow-x-auto"><table className="w-full text-left"><thead><tr><th>Time</th><th>Scenario</th><th>Underlying</th><th>Est. exit</th><th>P/L</th></tr></thead><tbody>{data.scenarios.map(x=><tr key={x.minutes+x.label}><td>{x.minutes}m</td><td>{x.label}</td><td>{money(x.spot)}</td><td>{money(x.exitBid)}</td><td className={x.pnlUsd>=0?'text-emerald-300':'text-rose-300'}>{money(x.pnlUsd)}</td></tr>)}</tbody></table></div></div>:<p className="text-amber-300 mt-2">Model unavailable: quote not fresh, invalid implied volatility, or expiration too near. Refresh.</p>)}</div>;
 }
 
 function TradeCard({
@@ -236,6 +245,7 @@ function TradeCard({
         </div>
       )}
 
+      {c && <ResearchPanel c={c} spot={row.price} target={t.target1}/>}
       <div>
         <p className="label mb-1">Timeline (ET)</p>
         <ol className="space-y-1 text-xs font-mono">
@@ -343,7 +353,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
   const watch = (live && !expired ? report?.rows ?? [] : []).flatMap(r => {
     if (!rowFresh(r) || !r.optionsOpen || !r.watchContracts) return [];
     const c = contractForBudget(r.watchContracts[side], budgetN, report?.sessionDate ?? undefined, { now: new Date(now), maxAgeSec: report?.session === 'REGULAR' ? 60 : 180 });
-    return c ? [{ symbol: r.symbol, c }] : [];
+    return c ? [{ symbol: r.symbol, c, spot:r.price }] : [];
   });
   const waiting = (report?.rows ?? []).filter((r) => !pick(r).some((t) => t.side === side && t.active));
 
@@ -411,7 +421,8 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       )}
       {report?.status === 'UNAVAILABLE' && <p className="card text-sm text-rose-300">{report.message}</p>}
       {report?.quarterlyExpiration && <div className="card text-sm text-amber-300">Quarterly expiration session: opening settlement and closing auction flows may distort volume. Volume alone is not direction; require a price trigger and fresh quotes.</div>}
-      {watch.length > 0 && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.map(({symbol,c}) => <div key={c.symbol} className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume}</span></div>)}</div>}
+      {watch.length > 0 && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.map(({symbol,c,spot}) => <div key={c.symbol} className="border-t border-tv-border pt-2"><div className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume}</span></div><ResearchPanel c={c} spot={spot}/></div>)}</div>}
+      {live && !expired && <div className="card space-y-3"><h2 className="font-semibold">Expiration &amp; time-matched volume research</h2><p className="text-xs text-gray-400">Gross strike gamma uses reported open interest and provider Greeks; dealer positioning and direction are unknown. Coverage is of fetched chains, not the whole market. Historical volume requires at least three prior sessions from the same feed.</p>{(report?.rows??[]).filter(r=>rowFresh(r)&&['SPY','QQQ','IWM','XLF'].includes(r.symbol)).map(r=><div key={r.symbol} className="border-t border-tv-border pt-2 text-xs"><b>{r.symbol}</b> · {r.timeMatchedVolume?`${r.timeMatchedVolume.ratio.toFixed(2)}× time-matched volume (${r.timeMatchedVolume.priorSessions} sessions)`:'Time-matched volume unavailable'}{r.gammaResearch?.map(g=><div key={g.expiration} className="mt-1 text-gray-400">{g.expiration} · {Math.round(g.coverage*100)}% gamma coverage · {g.levels.length?g.levels.map(l=>`${money(l.strike)} (${(l.gross/1e6).toFixed(1)}M gross/1%)`).join(' · '):'No valid strike concentration'}</div>)}</div>)}</div>}
       {power && live && report?.session === 'REGULAR' && !powerOpen && (
         <p className="text-xs text-gray-400">Power Hour entries start at 2:38 PM ET. Until then this panel shows the regular session&apos;s plans.</p>
       )}

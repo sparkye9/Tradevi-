@@ -1,3 +1,5 @@
+import { gammaConcentration, timeMatchedVolume, type GammaResearch, type TimeMatchedVolume } from '@/lib/intradayOptionResearch';
+import { historicalVolume } from '@/lib/marketData/volumeHistory';
 import { tapeActivity, type ActivitySummary, type TapeActivity } from '@/lib/activity';
 import { NextResponse } from 'next/server';
 import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet, type TradierContract } from '@/lib/tradier';
@@ -49,6 +51,8 @@ export interface ScanRow {
   contracts: { call: TradierContract[]; put: TradierContract[] };
   /** Options tradable for this symbol right now (regular session, or the 7:30–9:25 ET extended options session for broker-eligible symbols). */
   optionsOpen?: boolean;
+  gammaResearch?: GammaResearch[];
+  timeMatchedVolume?: TimeMatchedVolume | null;
   watchContracts?: { call: TradierContract[]; put: TradierContract[] };
 }
 
@@ -161,8 +165,9 @@ async function scan(now: Date): Promise<ScanReport> {
         contracts: { call: [], put: [] },
         optionsOpen: regular || (extOptions && !!REGISTRY[symbol]?.extendedHours),
       };
-      const fetchOptions = () => fetchTradierOptions(symbol, { minDelta: MIN_PICK_DELTA, maxDelta: 0.7, pennyMode: true });
+      const fetchOptions = () => fetchTradierOptions(symbol, { minDelta: MIN_PICK_DELTA, maxDelta: 0.7, pennyMode: true, includeGamma: CORE_PREP.has(symbol) });
       // Start core chain requests concurrently with bar reads, before a trigger is confirmed.
+      const historical = regular && CORE_PREP.has(symbol) ? historicalVolume(symbol,date,token) : null;
       const prefetch = row.optionsOpen && CORE_PREP.has(symbol) ? fetchOptions().catch(() => null) : null;
       try {
         const provider = tiingo ? 'Tiingo BOATS' : 'Tradier';
@@ -201,6 +206,7 @@ async function scan(now: Date): Promise<ScanReport> {
         }
         row.fresh = quoteAge >= -5 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
         row.tape = tapeActivity(bars);
+        if (historical) row.timeMatchedVolume = timeMatchedVolume(bars,await historical,now);
         // Backtested live rule set (see LIVE_PLAN) for every session, Power Hour included.
         const both = (opts: Parameters<typeof planTrades>[2]) => {
           const o = { ...LIVE_PLAN, ...opts };
@@ -224,6 +230,7 @@ async function scan(now: Date): Promise<ScanReport> {
           if (!row.fresh) row.reason = 'Underlying data aged during the scan — no actionable contract.';
           if (chain && !chain.sourceError && row.fresh) {
             row.activity = chain.activity ?? null;
+            if (chain.gammaLegs && row.price != null) row.gammaResearch = gammaConcentration(chain.gammaLegs,row.price);
             const fresh = { now: checkedAt, maxAgeSec: regular ? 60 : 180 };
             const checkedClock = etWallClock(checkedAt);
             const minutesLeft = checkedClock.ymd === date ? optionsCloseMin - checkedClock.minutes : 0;

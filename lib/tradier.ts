@@ -1,4 +1,5 @@
 import { summarizeActivity, type ActivitySummary } from './activity';
+import type { GammaLeg } from './intradayOptionResearch';
 import { etWallClock, liveExpirations } from './marketData/session';
 // lib/tradier.ts — Tradier API options fetcher
 
@@ -29,6 +30,7 @@ export interface TradierOptionsResult {
   source: string;
   lastUpdated: string;
   failedExpirations?: string[];
+  gammaLegs?: GammaLeg[];
 }
 
 export interface TradierOptionsFilter {
@@ -36,6 +38,7 @@ export interface TradierOptionsFilter {
   maxDelta?: number;   // abs delta upper bound (default 0.70)
   minAsk?: number;     // min ASK per share (default none) — affordability is decided by what you pay
   maxAsk?: number;     // max ASK per share (default none)
+  includeGamma?: boolean; // raw chain concentration, independent of entry filters
   pennyMode?: boolean; // relax volume/OI, fetch the nearest PENNY_EXPIRATIONS expirations
 }
 
@@ -73,7 +76,7 @@ export function getToken(): string | null {
   return process.env.TRADIER_TOKEN ?? null;
 }
 
-export async function tradierGet<T>(path: string, token: string): Promise<T> {
+export async function tradierGet<T>(path: string, token: string, signal?: AbortSignal): Promise<T> {
   const base = getBaseUrl();
   const resp = await fetch(`${base}${path}`, {
     headers: {
@@ -81,6 +84,7 @@ export async function tradierGet<T>(path: string, token: string): Promise<T> {
       Accept: 'application/json',
     },
     cache: 'no-store',
+    signal,
   });
   if (!resp.ok) {
     throw new Error(`Tradier HTTP ${resp.status} for ${path}`);
@@ -293,7 +297,7 @@ export async function fetchTradierOptions(
 
   contracts.sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0));
 
-  return { contracts, source: 'Tradier', lastUpdated: now, failedExpirations: expirationsToFetch.filter((_, i) => settled[i].status === 'rejected'), activity:summarizeActivity(allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,side:o.option_type==='call'?'call':'put',expiration:o.expiration_date,volume:o.volume??null,openInterest:o.open_interest??null,bid:o.bid??null,ask:o.ask??null}))) };
+  return { contracts, source: 'Tradier', lastUpdated: now, gammaLegs: filter?.includeGamma ? allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,expiration:o.expiration_date,side:o.option_type==='call'?'call':'put',gamma:o.greeks?.gamma??null,openInterest:o.open_interest??null})) : undefined, failedExpirations: expirationsToFetch.filter((_, i) => settled[i].status === 'rejected'), activity:summarizeActivity(allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,side:o.option_type==='call'?'call':'put',expiration:o.expiration_date,volume:o.volume??null,openInterest:o.open_interest??null,bid:o.bid??null,ask:o.ask??null}))) };
 }
 
 type QuoteRow = {
