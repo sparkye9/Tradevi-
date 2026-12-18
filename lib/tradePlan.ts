@@ -248,7 +248,8 @@ function et15(startMin: number): string {
 }
 
 /** Detect a setup on bar i using bars[0..i] only. */
-function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], medVol: number, start = OPEN_MIN, openingRange = true): Candidate | null {
+function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], medVol: number, start = OPEN_MIN, openingRange = true): Candidate[] {
+  const candidates: Candidate[] = [];
   const up = side === 'call';
   const sign = up ? 1 : -1;
   const last = bars[i];
@@ -258,14 +259,14 @@ function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], med
   const range = last.high - last.low;
   const volumeX = medVol > 0 ? last.volume / medVol : null;
   const vwapSide = sign * (last.close - vwap) > 0;
-  if (!vwapSide) return null;
+  if (!vwapSide) return candidates;
 
   // ── WITH institutions: volume-surge breakout through the last 15 bars ──
   const lookback = bars.slice(Math.max(0, i - 15), i);
   const level = up ? Math.max(...lookback.map((b) => b.high)) : Math.min(...lookback.map((b) => b.low));
   const closeStrength = range > 0 ? (up ? (last.close - last.low) / range : (last.high - last.close) / range) : 0;
   if (volumeX !== null && volumeX >= 2.5 && sign * (last.close - level) > 0 && closeStrength >= 0.7) {
-    return {
+    candidates.push({
       strategy: up ? 'Institutional volume breakout' : 'Institutional volume breakdown',
       kind: 'with',
       entryType: 'retest',
@@ -278,7 +279,7 @@ function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], med
         `Holding the ${up ? 'buy' : 'sell'} side of session VWAP`,
         'Entry on the retest of the broken level — do not chase the surge bar',
       ],
-    };
+    });
   }
 
   // ── BEFORE institutions: quiet accumulation / distribution box ──
@@ -294,7 +295,7 @@ function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], med
     const pressed = up ? last.close >= boxLow + (boxHigh - boxLow) * 0.6 : last.close <= boxHigh - (boxHigh - boxLow) * 0.6;
     if (holdsVwap && building && tight && pressed) {
       const tick = 0.01;
-      return {
+      candidates.push({
         strategy: up ? 'Quiet accumulation (pre-breakout)' : 'Quiet distribution (pre-breakdown)',
         kind: 'before',
         entryType: 'breakout',
@@ -306,18 +307,18 @@ function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], med
           `Volume ${(boxVol / medVol).toFixed(1)}× median while price stays tight — absorption before the move`,
           `Entry is a ${up ? 'buy' : 'sell'}-stop just beyond the box, ahead of the expansion`,
         ],
-      };
+      });
     }
   }
 
   // ── Structure strategies (retest entries) ──
   const directional = up ? last.close > last.open : last.close < last.open;
-  if (!directional) return null;
+  if (!directional) return candidates;
   const opening = openingRange ? bars.filter((b) => rel(b.time, start) < 15) : [];
   if (opening.length >= 10 && i >= opening.length) {
     const orLevel = up ? Math.max(...opening.map((b) => b.high)) : Math.min(...opening.map((b) => b.low));
     if (sign * (last.close - orLevel) > 0 && sign * (prev.close - orLevel) <= 0) {
-      return {
+      candidates.push({
         strategy: 'Opening range breakout',
         kind: 'structure',
         entryType: 'retest',
@@ -325,11 +326,11 @@ function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], med
         stop: up ? Math.min(last.low, prev.low) : Math.max(last.high, prev.high),
         volumeX,
         reasons: [`Closed ${up ? 'above' : 'below'} the 15-minute opening range`, 'Entry on the retest of the range edge'],
-      };
+      });
     }
   }
   if (sign * (prev.close - prevVwap) <= 0) {
-    return {
+    candidates.push({
       strategy: up ? 'VWAP reclaim' : 'VWAP rejection',
       kind: 'structure',
       entryType: 'retest',
@@ -337,12 +338,12 @@ function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], med
       stop: up ? Math.min(last.low, prev.low) : Math.max(last.high, prev.high),
       volumeX,
       reasons: [`Closed back ${up ? 'above' : 'below'} session VWAP`, 'Entry on the VWAP retest'],
-    };
+    });
   }
   const recent = bars.slice(Math.max(0, i - 10), i);
   const extreme = up ? Math.min(...recent.map((b) => b.low)) : Math.max(...recent.map((b) => b.high));
   if (sign * ((up ? last.low : last.high) - extreme) < 0 && sign * (last.close - extreme) > 0) {
-    return {
+    candidates.push({
       strategy: 'Liquidity sweep and reclaim',
       kind: 'structure',
       entryType: 'retest',
@@ -350,9 +351,9 @@ function detect(bars: PlanBar[], i: number, side: PlanSide, vwaps: number[], med
       stop: up ? last.low : last.high,
       volumeX,
       reasons: [`Swept the 10-minute ${up ? 'low' : 'high'} and closed back inside`, 'Entry on the retest; invalid beyond the sweep'],
-    };
+    });
   }
-  return null;
+  return candidates;
 }
 
 /**
@@ -503,20 +504,25 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
 
     const medVol = median(bars.slice(5, i).map((x) => x.volume));
     const mr = detectReversion(bars, i, side, vwaps, sds, medVol, start);
-    const c = mr && (cooldownUntil.get(mr.strategy) ?? -1) <= i ? mr : detect(bars, i, side, vwaps, medVol, start, openingRange);
-    if (!c || (cooldownUntil.get(c.strategy) ?? -1) > i) continue;
-    if (opts.strategies && !opts.strategies.includes(c.strategy)) continue;
+    // Evaluate every candidate before filtering. A disabled/cooling-down or
+    // geometrically invalid strategy must not mask another eligible one.
+    const candidates = [...(mr ? [mr] : []), ...detect(bars, i, side, vwaps, medVol, start, openingRange)];
     if (opts.trendFilter) {
       const now = sma30(i);
       const before = sma30(i - 10);
       if (now === null || before === null || !(sign * (b.close - now) > 0 && sign * (now - before) > 0)) continue;
     }
-    const entry = ROUND(c.entry);
-    const atrStop = opts.minRiskAtr ? c.entry - sign * opts.minRiskAtr * atr[i] : c.stop;
-    const stop = ROUND(up ? Math.min(c.stop, atrStop) : Math.max(c.stop, atrStop));
-    const risk = sign * (entry - stop);
-    // Need a real stop distance, and price must still be within 1.5R of entry.
-    if (!(risk >= 0.02) || sign * (b.close - entry) > risk * 1.5) continue;
+    const eligible = candidates.flatMap(c => {
+      if ((cooldownUntil.get(c.strategy) ?? -1) > i || (opts.strategies && !opts.strategies.includes(c.strategy))) return [];
+      const entry = ROUND(c.entry);
+      const atrStop = opts.minRiskAtr ? c.entry - sign * opts.minRiskAtr * atr[i] : c.stop;
+      const stop = ROUND(up ? Math.min(c.stop, atrStop) : Math.max(c.stop, atrStop));
+      const risk = sign * (entry - stop);
+      if (!(risk >= 0.02) || sign * (b.close - entry) > risk * 1.5) return [];
+      return [{ c, entry, stop, risk }];
+    });
+    if (!eligible.length) continue;
+    const { c, entry, stop, risk } = eligible[0];
     const t: PlannedTrade = {
       id: `${side}-${b.time}`,
       side,
@@ -551,3 +557,4 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
 export function sortTrades(trades: PlannedTrade[]): PlannedTrade[] {
   return [...trades].sort((a, b) => Number(b.active) - Number(a.active) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
+

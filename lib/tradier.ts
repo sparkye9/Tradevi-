@@ -39,6 +39,7 @@ export interface TradierOptionsFilter {
   minAsk?: number;     // min ASK per share (default none) — affordability is decided by what you pay
   maxAsk?: number;     // max ASK per share (default none)
   includeGamma?: boolean; // raw chain concentration, independent of entry filters
+  signal?: AbortSignal; // optional caller deadline
   pennyMode?: boolean; // relax volume/OI, fetch the nearest PENNY_EXPIRATIONS expirations
 }
 
@@ -213,7 +214,7 @@ export async function fetchTradierOptions(
   try {
     const expData = await tradierGet<{
       expirations: { date: string[] | string } | null;
-    }>(`/markets/options/expirations?symbol=${encodeURIComponent(symbol)}`, token);
+    }>(`/markets/options/expirations?symbol=${encodeURIComponent(symbol)}`, token, filter?.signal);
     const raw=expData.expirations?.date;
     // Never pick a past or already-closed expiration as "nearest".
     expirations=liveExpirations((Array.isArray(raw)?raw:raw?[raw]:[]).slice().sort());
@@ -242,7 +243,7 @@ export async function fetchTradierOptions(
   const expirationsToFetch = filter?.pennyMode ? (near.length ? near : expirations).slice(0, PENNY_EXPIRATIONS) : [expirations[0]];
 
   // Fetch the expirations in parallel — serial requests made every scan slow.
-  const settled = await Promise.allSettled(expirationsToFetch.map((exp) => fetchChain(symbol, exp, token)));
+  const settled = await Promise.allSettled(expirationsToFetch.map((exp) => fetchChain(symbol, exp, token, filter?.signal)));
   const allOptions: OptionRow[] = [];
   for (const s of settled) if (s.status === 'fulfilled') allOptions.push(...s.value);
   // In penny mode one failed expiration is tolerated; with a single expiration it is an error.
@@ -263,6 +264,7 @@ export async function fetchTradierOptions(
   const contracts: TradierContract[] = [];
 
   for (const opt of allOptions) {
+    if (opt.contract_size !== 100 || (opt.option_type !== 'call' && opt.option_type !== 'put')) continue;
     const delta = opt.greeks?.delta ?? null;
     const volume = opt.volume ?? null;
     const oi = opt.open_interest ?? null;

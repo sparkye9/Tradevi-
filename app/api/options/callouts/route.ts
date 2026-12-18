@@ -1,5 +1,6 @@
+import { scanGR, type GRReport } from '@/lib/grStrategy';
 import { gammaConcentration, timeMatchedVolume, type GammaResearch, type TimeMatchedVolume } from '@/lib/intradayOptionResearch';
-import { historicalVolume } from '@/lib/marketData/volumeHistory';
+import { historicalVolume, priorSessionLevels } from '@/lib/marketData/volumeHistory';
 import { tapeActivity, type ActivitySummary, type TapeActivity } from '@/lib/activity';
 import { NextResponse } from 'next/server';
 import { fetchTradierQuotes, fetchTradierOptions, getToken, tradierGet, type TradierContract } from '@/lib/tradier';
@@ -54,6 +55,7 @@ export interface ScanRow {
   gammaResearch?: GammaResearch[];
   timeMatchedVolume?: TimeMatchedVolume | null;
   watchContracts?: { call: TradierContract[]; put: TradierContract[] };
+  gr?: GRReport;
 }
 
 export interface ScanReport {
@@ -140,8 +142,10 @@ async function scan(now: Date): Promise<ScanReport> {
 
   const quotes = tiingo ? { quotes: [] as Awaited<ReturnType<typeof fetchTradierQuotes>>['quotes'], sourceError: undefined } : await fetchTradierQuotes(symbols);
   const start = `${sess.startDate} ${pad(sess.startMinute)}`;
+  const researchStart = regular ? date+' 04:00' : start;
   const end = `${clock.ymd} ${pad(clock.minutes)}`;
   const nowSec = now.getTime() / 1000;
+  const deadline=AbortSignal.timeout(19_000);
   const maxQuoteAge = regular ? QUOTE_MAX_AGE_S : EXT_QUOTE_MAX_AGE_S;
   const maxBarAge = regular ? BAR_MAX_AGE_S : EXT_BAR_MAX_AGE_S;
 
@@ -165,7 +169,7 @@ async function scan(now: Date): Promise<ScanReport> {
         contracts: { call: [], put: [] },
         optionsOpen: regular || (extOptions && !!REGISTRY[symbol]?.extendedHours),
       };
-      const fetchOptions = () => fetchTradierOptions(symbol, { minDelta: MIN_PICK_DELTA, maxDelta: 0.7, pennyMode: true, includeGamma: CORE_PREP.has(symbol) });
+      const fetchOptions = () => fetchTradierOptions(symbol, { minDelta: MIN_PICK_DELTA, maxDelta: 0.7, pennyMode: true, includeGamma: CORE_PREP.has(symbol), signal:deadline });
       // Start core chain requests concurrently with bar reads, before a trigger is confirmed.
       const historical = regular && CORE_PREP.has(symbol) ? historicalVolume(symbol,date,token) : null;
       const prefetch = row.optionsOpen && CORE_PREP.has(symbol) ? fetchOptions().catch(() => null) : null;
@@ -181,8 +185,8 @@ async function scan(now: Date): Promise<ScanReport> {
           fetched = t.bars;
         } else {
           const data = await tradierGet<{ series: { data: Row[] | Row } | null }>(
-            `/markets/timesales?symbol=${symbol}&interval=1min&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&session_filter=${regular ? 'open' : 'all'}`,
-            token,
+            `/markets/timesales?symbol=${symbol}&interval=1min&start=${encodeURIComponent(researchStart)}&end=${encodeURIComponent(end)}&session_filter=all`,
+            token, deadline,
           );
           const raw = data.series?.data;
           const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
@@ -206,7 +210,10 @@ async function scan(now: Date): Promise<ScanReport> {
         }
         row.fresh = quoteAge >= -5 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
         row.tape = tapeActivity(bars);
-        if (historical) row.timeMatchedVolume = timeMatchedVolume(bars,await historical,now);
+        const hrows=historical?await historical:[];
+        const contextBars=regular?fetched.filter(b=>b.time+60<=nowSec&&etWallClock(new Date(b.time*1000)).ymd===date&&etWallClock(new Date(b.time*1000)).minutes>=240&&etWallClock(new Date(b.time*1000)).minutes<closeMin):bars;
+        row.gr = scanGR(contextBars, now, priorSessionLevels(hrows,date));
+        if (historical) row.timeMatchedVolume = timeMatchedVolume(bars,hrows,now);
         // Backtested live rule set (see LIVE_PLAN) for every session, Power Hour included.
         const both = (opts: Parameters<typeof planTrades>[2]) => {
           const o = { ...LIVE_PLAN, ...opts };
@@ -221,8 +228,9 @@ async function scan(now: Date): Promise<ScanReport> {
           : `Data not fresh (quote ${Number.isFinite(quoteAge) ? Math.round(quoteAge) + 's' : 'missing'}, last bar ${Math.round(lastBarAge)}s old) — do not act on active plans`;
 
         const activeSides = row.optionsOpen && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => canOpenPlan(t, row.price, new Date())).map((t) => t.side)) : new Set<string>();
-        if (prefetch || activeSides.size) {
-          const chain = (prefetch ? await prefetch : null) ?? (activeSides.size ? await fetchOptions() : null);
+        const grWatch = row.optionsOpen && row.fresh && row.gr.signals.some(s => s.stage === "READY" || s.stage === "CONFIRMED");
+        if (prefetch || activeSides.size || grWatch) {
+          const chain = (prefetch ? await prefetch : null) ?? (activeSides.size || grWatch ? await fetchOptions() : null);
           const checkedAt = new Date();
           const quoteAgeNow = row.quoteTime ? (checkedAt.getTime() - Date.parse(row.quoteTime)) / 1000 : Infinity;
           const barAgeNow = checkedAt.getTime() / 1000 - (last.time + 60);
@@ -240,7 +248,7 @@ async function scan(now: Date): Promise<ScanReport> {
                 call: pickContracts(chain.contracts, 'call', date, minutesLeft, fresh),
                 put: pickContracts(chain.contracts, 'put', date, minutesLeft, fresh),
               };
-              if (CORE_PREP.has(symbol)) row.watchContracts = watch;
+              if (CORE_PREP.has(symbol) || grWatch) row.watchContracts = watch;
               for (const side of ['call', 'put'] as const) {
                 if (activeSides.has(side) && row.trades.concat(row.powerTrades).some(t => t.side === side && canOpenPlan(t, row.price, checkedAt))) row.contracts[side] = watch[side];
               }
@@ -293,3 +301,4 @@ function cacheHeaders(r: ScanReport, ts: number): Record<string, string> {
   if (left > 0) headers['Vercel-CDN-Cache-Control'] = `max-age=${left}`;
   return headers;
 }
+

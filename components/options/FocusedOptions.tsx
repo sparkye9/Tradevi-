@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import GRMarketContext from '@/components/options/GRMarketContext';
+import GRStrategyPanel from '@/components/options/GRStrategyPanel';
 import MarketWatch from '@/components/options/MarketWatch';
 import OptionDiscovery from '@/components/options/OptionDiscovery';
 import ChainViewer from '@/components/options/ChainViewer';
@@ -437,6 +439,8 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       )}
       {report?.status === 'UNAVAILABLE' && <p className="card text-sm text-rose-300">{report.message}</p>}
       {report?.quarterlyExpiration && <div className="card text-sm text-amber-300">Quarterly expiration session: opening settlement and closing auction flows may distort volume. Volume alone is not direction; require a price trigger and fresh quotes.</div>}
+      <GRMarketContext auto={auto}/>
+      <GRStrategyPanel report={report} side={side} budget={budgetN} mode={expiryMode} nowMs={now} expired={expired} power={power}/>
       <OptionDiscovery side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>
       {live && !expired && report?.rows.some(r=>r.optionsOpen) && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.length === 0 && <p className="text-xs text-amber-300">No fresh qualified entry contract in the sampled signal symbols.</p>}{watch.map(({symbol,c,spot}) => <div key={c.symbol} className="border-t border-tv-border pt-2"><div className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration} · {expiryLabel(today, c.expiration)}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume} · Spread {((c.ask! - c.bid!) / c.ask! * 100).toFixed(1)}%</span></div><ResearchPanel c={c} spot={spot}/></div>)}</div>}
       {live && !expired && report?.session === 'REGULAR' && <div className="card space-y-3"><h2 className="font-semibold">Expiration &amp; time-matched volume research</h2><p className="text-xs text-gray-400">Gross strike gamma uses reported open interest and provider Greeks; dealer positioning and direction are unknown. Coverage is of fetched chains, not the whole market. Historical volume requires at least three prior sessions from the same feed.</p>{(report?.rows??[]).filter(r=>rowFresh(r)&&['SPY','QQQ','IWM','XLF'].includes(r.symbol)).map(r=><div key={r.symbol} className="border-t border-tv-border pt-2 text-xs"><b>{r.symbol}</b> · {r.timeMatchedVolume?`${r.timeMatchedVolume.ratio.toFixed(2)}× time-matched volume (${r.timeMatchedVolume.priorSessions} sessions)`:'Time-matched volume unavailable'}{r.gammaResearch?.map(g=><div key={g.expiration} className="mt-1 text-gray-400">{g.expiration} · {Math.round(g.coverage*100)}% gamma coverage · {g.levels.length?g.levels.map(l=>`${money(l.strike)} (${(l.gross/1e6).toFixed(1)}M gross/1%)`).join(' · '):'No valid strike concentration'}</div>)}</div>)}</div>}

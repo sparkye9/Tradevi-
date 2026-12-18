@@ -30,6 +30,7 @@ export async function fetchYahooCandles(
   period = '3mo',
   interval = '1d',
   includePrePost = false,
+  signal?: AbortSignal,
 ): Promise<{ candles: YFCandle[]; dataSource: 'yahoo_delayed' }> {
   const yfInterval = YF_INTERVAL_MAP[interval] ?? '1d';
   const days = PERIOD_TO_DAYS[period] ?? 90;
@@ -43,7 +44,7 @@ export async function fetchYahooCandles(
       'User-Agent': 'Mozilla/5.0 (compatible; TradingApp/1.0)',
       'Accept': 'application/json',
     },
-    cache: 'no-store',
+    cache: 'no-store', signal,
   });
 
   if (!res.ok) {
@@ -101,3 +102,4 @@ export function parseYahooBars(
   }
   return out;
 }
+

@@ -1,0 +1,23 @@
+'use client';
+import {useEffect,useState} from 'react';
+type Report={asOf:string;date:string;quarterlyExpiration:boolean;source:string;markets:{label:string;price:number|null;at:string|null;change30:number|null;previousDate:string|null;previousHigh:number|null;previousLow:number|null;error:string|null}[];events:{title:string;country:string;at:string;actual:string}[];calendarSource:string;calendarUpdated:string;calendarError:string|null};
+const time=(s:string)=>new Date(s).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const price=(p:number)=>p.toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:2});
+let shared:{at:number;request:Promise<Report>}|null=null;
+function getContext(){
+ if(shared&&Date.now()-shared.at<120000)return shared.request;
+ const request=fetch('/api/options/context',{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error('Market context unavailable');const d=await r.json();if(!Array.isArray(d.markets)||!Array.isArray(d.events))throw Error('Invalid market context');return d as Report;});
+ shared={at:Date.now(),request};request.catch(()=>{if(shared?.request===request)shared=null;});return request;
+}
+export default function GRMarketContext({auto}:{auto:boolean}){
+ const [data,setData]=useState<Report|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
+ useEffect(()=>{let cancelled=false;const load=()=>{setLoading(true);getContext().then(d=>{if(!cancelled){setData(d);setError('');}}).catch(e=>{if(!cancelled)setError(String(e.message??e));}).finally(()=>{if(!cancelled)setLoading(false);});};load();const timer=auto?setInterval(load,180000):null;return()=>{cancelled=true;if(timer)clearInterval(timer);};},[auto]);
+ return <section aria-label="GR market context" className="card min-w-0 space-y-3">
+ <div><h2 className="font-bold text-lg">Market context</h2><p className="text-xs text-gray-400">Delayed futures, volatility and sector context · not a direction or execution signal.</p></div>
+ {loading&&!data&&<p className="text-xs text-gray-400">Loading independent context…</p>}{error&&<p className="text-xs text-amber-300">{error}</p>}
+ {data&&<><div className="grid grid-cols-3 md:grid-cols-3 gap-2">{data.markets.filter(x=>['VIX','ES','NQ'].includes(x.label)).map(x=><div className="rounded-lg border border-tv-border p-2 min-w-0" key={x.label}><p className="text-xs text-gray-400">{x.label}</p><p className="font-mono font-bold text-sm break-words">{x.price==null?'—':price(x.price)}</p><p className={'text-xs '+(x.change30==null?'text-gray-500':x.change30>0?'text-emerald-300':'text-rose-300')}>{x.change30==null?'30m unavailable':(x.change30>0?'+':'')+x.change30.toFixed(2)+'% / 30m'}</p><p className="text-[10px] text-gray-500">{x.at?time(x.at)+' ET':'Source unavailable'}</p></div>)}</div>
+ {data.quarterlyExpiration&&<p className="text-amber-300 text-xs">Quarterly expiration day: settlement and index flows can distort volume. No directional inference.</p>}
+ <details className="text-xs"><summary className="cursor-pointer min-h-[36px] font-semibold text-gray-300">Sector / index comparison and prior session levels</summary><div className="space-y-2">{data.markets.filter(x=>!['VIX','ES','NQ'].includes(x.label)).map(x=><div key={x.label} className="border-t border-tv-border pt-2"><p className="font-semibold">{x.label} · {x.price==null?'Unavailable':price(x.price)} · {x.change30==null?'—':x.change30.toFixed(2)+'% / 30m'}</p><p className="text-gray-400">{x.previousHigh==null?'Previous full session levels unavailable':x.previousDate+' H '+price(x.previousHigh)+' / L '+price(x.previousLow!)} · {x.at?time(x.at)+' ET':'No price timestamp'}</p></div>)}</div></details>
+ <details className="text-xs" open={data.events.length>0}><summary className="cursor-pointer min-h-[36px] font-semibold text-gray-300">High-impact scheduled events · {data.date}</summary>{data.calendarError?<p className="text-amber-300">Calendar unavailable: {data.calendarError}. Not a verified quiet calendar.</p>:data.events.length?data.events.map(e=><p className="py-1 border-t border-tv-border" key={e.at+e.title}>{time(e.at)} ET · {e.country} · {e.title}{e.actual?' · '+e.actual:''}</p>):<p className="text-gray-400">No high-impact events in the returned weekly export for this date.</p>}<p className="text-gray-500 mt-1">{data.calendarSource} · fetched {time(data.calendarUpdated)} ET; confirm release details separately.</p></details><p className="text-[11px] text-gray-500">{data.source} · fetched {time(data.asOf)} ET. Prior-session levels shown only with full bar coverage.</p></>}
+ </section>
+}

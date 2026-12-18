@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { optionResearch,gammaConcentration,timeMatchedVolume } from '../lib/intradayOptionResearch';
-import { replayOptions } from '../lib/optionReplay';
+import { replayOptions,summarizeReplay } from '../lib/optionReplay';
 import type { TradierContract } from '../lib/tradier';
 const now=new Date('2026-12-18T15:00:00Z');
 const c={symbol:'SPY-test',expiration:'2026-12-18',strike:100,type:'call',bid:.19,ask:.21,bidTime:now.toISOString(),askTime:now.toISOString()} as TradierContract;
@@ -23,3 +23,9 @@ const result=replayOptions(quotes,[i])[0];assert.equal(result.entry,.20);assert.
 assert.equal(replayOptions(quotes.slice(0,2),[i])[0].status,'NO_EXIT');assert.equal(replayOptions(quotes,[{...i,limit:.15}])[0].status,'NO_ENTRY');
 assert.equal(replayOptions(quotes.map(q=>({...q,askSize:undefined})),[i])[0].status,'NO_ENTRY');
 console.log('Intraday option research and quote replay checks passed');
+
+
+const stats=summarizeReplay([result,replayOptions(quotes.slice(0,2),[i])[0],replayOptions(quotes,[{...i,limit:.15}])[0]], [{...i,detectedAt:'2026-12-18T14:58:00Z'},i,i]);
+assert.equal(stats.entryFillRate,2/3);assert.equal(stats.medianLeadSeconds,120);assert.equal(stats.unresolvedCostUsd,20.05);assert.equal(stats.worstCaseUnresolvedPnlUsd,-5.15);
+assert.equal(summarizeReplay([{...result,pnlUsd:10},{...result,pnlUsd:-15,exitAt:'2026-12-18T15:16:00Z'}],[i,i]).closedTradeMaxDrawdownUsd,15);
+console.log('Replay lead-time, fill rate, unresolved premium stress and drawdown checks passed');

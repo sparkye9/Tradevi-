@@ -112,13 +112,13 @@ export function groupByEtDay(events: CalendarEvent[]): { key: string; label: str
 let cache: { data: CalendarResult; ts: number } | null = null;
 const TTL = 15 * 60_000;
 
-export async function fetchEconomicCalendar(): Promise<CalendarResult> {
+export async function fetchEconomicCalendar(signal?: AbortSignal): Promise<CalendarResult> {
   if (cache && Date.now() - cache.ts < TTL) return cache.data;
   const lastUpdated = new Date().toISOString();
   try {
     const res = await fetch(FF_CALENDAR_URL, {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Tradevi/3.0)' },
-      cache: 'no-store',
+      cache: 'no-store', signal,
     });
     if (!res.ok) {
       return {
@@ -158,3 +158,4 @@ export async function fetchEconomicCalendar(): Promise<CalendarResult> {
     };
   }
 }
+
