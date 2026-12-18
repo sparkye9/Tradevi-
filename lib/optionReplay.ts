@@ -6,7 +6,7 @@ export function replayOptions(quotes:ReplayQuote[],intents:ReplayIntent[],latenc
   if(!Number.isFinite(latencyMs)||latencyMs<0||!Number.isFinite(maxWaitMs)||maxWaitMs<0||!Number.isFinite(fee)||fee<0)throw Error('Invalid replay assumptions');
   const byContract=new Map<string,ReplayQuote[]>();
   for(const q of quotes){if(!q.contract||!Number.isFinite(Date.parse(q.at))||!Number.isFinite(q.bid)||!Number.isFinite(q.ask)||q.bid<0||q.ask<=0||q.ask<q.bid)continue;const xs=byContract.get(q.contract)??[];xs.push(q);byContract.set(q.contract,xs);}
-  for(const xs of byContract.values())xs.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+  for(const xs of Array.from(byContract.values()))xs.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
   return intents.map(i=>{
     const signal=Date.parse(i.signalAt),exit=Date.parse(i.exitAt),expiry=Date.parse(i.expiresAt),base={contract:i.contract};
     if(!i.contract||![signal,exit,expiry,i.limit].every(Number.isFinite)||i.limit<=0||!(signal<exit&&exit<expiry))return {...base,status:'INVALID'};
@@ -18,3 +18,4 @@ export function replayOptions(quotes:ReplayQuote[],intents:ReplayIntent[],latenc
     return {...base,status:'FILLED',entryAt:entry.at,exitAt:sell.at,entry:entry.ask,exit:sell.bid,pnlUsd:Math.round(((sell.bid-entry.ask)*100-2*fee)*100)/100};
   });
 }
+

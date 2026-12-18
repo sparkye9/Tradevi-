@@ -46,13 +46,13 @@ export type GammaResearch={expiration:string;coverage:number;covered:number;tota
 /** Gross gamma sensitivity by strike for a 1% move, in dollars. Dealer sign is unknown. */
 export function gammaConcentration(legs:GammaLeg[],spot:number):GammaResearch[]{
   if(!finite(spot)||spot<=0)return [];
-  const unique=[...new Map(legs.map(l=>[l.expiration+':'+l.side+':'+l.strike,l])).values()];
-  return [...new Set(unique.map(l=>l.expiration))].sort().map(expiration=>{
+  const unique=Array.from(new Map(legs.map(l=>[l.expiration+':'+l.side+':'+l.strike,l] as const)).values());
+  return Array.from(new Set(unique.map(l=>l.expiration))).sort().map(expiration=>{
     const all=unique.filter(l=>l.expiration===expiration);
     const valid=all.filter(l=>finite(l.strike)&&l.strike>0&&finite(l.gamma)&&l.gamma>=0&&finite(l.openInterest)&&l.openInterest>=0);
     const groups=new Map<number,GammaLevel>();
     for(const l of valid){const g=groups.get(l.strike)??{strike:l.strike,call:0,put:0,gross:0};const x=l.gamma!*l.openInterest!*100*spot*spot*.01;g[l.side]+=x;g.gross+=x;groups.set(l.strike,g);}
-    return {expiration,coverage:all.length?valid.length/all.length:0,covered:valid.length,total:all.length,levels:[...groups.values()].filter(g=>g.gross>0).sort((a,b)=>b.gross-a.gross).slice(0,5)};
+    return {expiration,coverage:all.length?valid.length/all.length:0,covered:valid.length,total:all.length,levels:Array.from(groups.values()).filter(g=>g.gross>0).sort((a,b)=>b.gross-a.gross).slice(0,5)};
   });
 }
 export type VolumeBar={time:number;volume:number};
@@ -66,9 +66,10 @@ export function timeMatchedVolume(current:VolumeBar[],history:VolumeBar[],now:Da
   if(today.size!==5)return null;
   const prior=new Map<string,number>();
   for(const b of history){if(!finite(b.time)||!finite(b.volume)||b.volume<0)continue;const t=etWallClock(new Date(b.time*1000));if(t.ymd<ymd&&isEquityTradingDay(t.ymd)&&t.minutes===bucket&&bucket+5<=regularCloseMinutes(t.ymd))prior.set(t.ymd,b.volume);}
-  const values=[...prior.entries()].sort((a,b)=>b[0].localeCompare(a[0])).slice(0,5).map(x=>x[1]);
+  const values=Array.from(prior.entries()).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,5).map(x=>x[1]);
   if(values.length<3)return null;
-  const baseline=values.reduce((a,b)=>a+b,0)/values.length,currentVolume=[...today.values()].reduce((a,b)=>a+b,0);
+  const baseline=values.reduce((a,b)=>a+b,0)/values.length,currentVolume=Array.from(today.values()).reduce((a,b)=>a+b,0);
   if(baseline<=0)return null;
   return {ratio:currentVolume/baseline,priorSessions:values.length,bucketStart:bucket,currentVolume,baseline};
 }
+

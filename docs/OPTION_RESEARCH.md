@@ -7,3 +7,9 @@ Regular-session SPY/QQQ/IWM/XLF relative volume compares the most recent complet
 
 ## Historical replay
 Run `npx tsx scripts/backtest/options-replay.ts quotes.json intents.json`. Quotes: array of {contract, at (ISO timestamp), bid, ask, bidSize, askSize}. Intents: array of {contract, signalAt, exitAt, limit, expiresAt}. Use point-in-time signals and real archived quote snapshots. A one-contract entry requires displayed ask size, limit crossing, and a snapshot after one-second latency; sale uses displayed bid size after exit plus latency. Both must occur within 30 seconds of eligibility. Missing exits are unresolved, not assumed winners or losses. Closed P/L excludes unresolved trades; report their premium separately. Queue position, quote flicker, partial fills, assignment and market impact are not modeled. No historical options dataset is bundled; deterministic synthetic fixtures only validate mechanics. Never promote a strategy from synthetic results.
+
+
+## Expiration modes
+- All expirations, exact 0 calendar DTE, exact 1 calendar DTE, or expiry on the next exchange trading day. A Friday-to-Monday expiry is shown as 3DTE, never mislabeled 1DTE. No replacement expiration is silently selected in a restricted mode.
+- Same-day candidates have an additional display-time gate in every mode: regular session 9:40 ET through at least 60 minutes before cash close (including early close), absolute delta at least 0.25, volume at least 100, spread no more than 15% of ask and $0.03. These are conservative, uncalibrated research rules, not a claim of a profitable edge.
+- A quote must still pass both bid and ask timestamp checks and fit the selected budget. Watchlist rows are not entry signals; the existing underlying no-chase entry condition is unchanged. The budget excludes fees. No order placement is added.

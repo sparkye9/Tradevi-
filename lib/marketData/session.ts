@@ -104,6 +104,13 @@ export function previousTradingDay(ymd: string): string {
   return d;
 }
 
+/** First exchange trading date strictly after a valid NY calendar date. */
+export function nextTradingDay(ymd: string): string {
+  let d = addDays(ymd, 1);
+  for (let i = 0; i < 15 && !isEquityTradingDay(d); i++) d = addDays(d, 1);
+  return d;
+}
+
 /** Number of trading days strictly after `from` up to and including `to`. */
 export function tradingDaysBetween(from: string, to: string): number {
   if (from >= to) return 0;
@@ -176,3 +183,4 @@ export function liveExpirations(expirations: readonly string[], now: Date = new 
   const todayClosed = !isEquityTradingDay(ymd) || minutes >= regularCloseMinutes(ymd);
   return expirations.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(e) && (e > ymd || (e === ymd && !todayClosed)));
 }
+

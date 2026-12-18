@@ -9,7 +9,7 @@ import type { TradierContract } from '@/lib/tradier';
 import { etWallClock } from '@/lib/marketData/session';
 import type { PlannedTrade, TradeStatus } from '@/lib/tradePlan';
 import type { ScanReport, ScanRow } from '@/app/api/options/callouts/route';
-import { cheapestCost, contractForBudget, canOpenPlan, hasFreshContractQuote } from '@/lib/optionPicks';
+import { cheapestCost, contractForBudget, canOpenPlan, expiryCandidates, expiryLabel, type ExpiryMode } from '@/lib/optionPicks';
 
 type Side = 'call' | 'put';
 
@@ -90,6 +90,12 @@ function nextStep(t: PlannedTrade): string {
 }
 
 const BUDGET_KEY = 'tradevi.optionBudget';
+const EXPIRY_MODES: { value: ExpiryMode; label: string }[] = [
+  { value: 'all', label: 'All expirations' },
+  { value: '0dte', label: '0DTE · today' },
+  { value: '1dte', label: '1DTE · tomorrow' },
+  { value: 'next-session', label: 'Next trading day' },
+];
 const BUDGET_CHIPS = [10, 20, 25, 35, 50, 100, 250];
 
 function readBudget(): string {
@@ -114,7 +120,7 @@ function TradeCard({
   t,
   budget,
   live,
-  onBudget,
+  expiryMode,
   optionsOpen,
   sessionLabel,
 }: {
@@ -122,7 +128,7 @@ function TradeCard({
   t: PlannedTrade;
   budget: number;
   live: boolean;
-  onBudget: (n: number) => void;
+  expiryMode: ExpiryMode;
   optionsOpen: boolean;
   sessionLabel: string;
 }) {
@@ -131,7 +137,7 @@ function TradeCard({
   const today = etWallClock(current).ymd;
   const quoteGate = { now: current, maxAgeSec: sessionLabel === 'Regular session' ? 60 : 180 };
   const entryAllowed = live && row.fresh && canOpenPlan(t, row.price, current);
-  const eligible = entryAllowed ? row.contracts[t.side].filter(c => hasFreshContractQuote(c, quoteGate)) : [];
+  const eligible = entryAllowed ? expiryCandidates(row.contracts[t.side], expiryMode, quoteGate) : [];
   const c = contractForBudget(eligible, budget, today);
   const cheapest = cheapestCost(eligible);
   const stale = live && t.active && !row.fresh;
@@ -215,7 +221,7 @@ function TradeCard({
                 <b>
                   {money(c.strike)} {c.type} · {c.expiration}
                 </b>
-                {c.expiration === today && <p className="text-[11px] text-amber-300">Expires today — fast decay</p>}
+                <p className={'text-[11px] ' + (c.expiration === today ? 'text-amber-300' : 'text-gray-400')}>{expiryLabel(today, c.expiration)}{c.expiration === today ? ' · fast decay' : ''}</p>
               </div>
               <div>
                 <p className="label">Cost for 1</p>
@@ -234,13 +240,10 @@ function TradeCard({
             </div>
           ) : cheapest != null ? (
             <p className="text-xs text-gray-300">
-              No liquid {t.side} under {money(budget)} on {row.symbol} right now. Cheapest is {money(cheapest)}.{' '}
-              <button className="underline text-emerald-300" onClick={() => onBudget(Math.ceil(cheapest))}>
-                Use {money(Math.ceil(cheapest))}
-              </button>
+              No qualified {t.side} under {money(budget)} for this expiration filter. Lowest eligible cost is {money(cheapest)} (before fees).
             </p>
           ) : (
-            <p className="text-xs text-gray-400">No liquid contract found on this side right now — the stock levels above still apply.</p>
+            <p className="text-xs text-gray-400">No qualified contract for this expiration filter and session. Stay with the underlying research; do not force a trade.</p>
           )}
         </div>
       )}
@@ -287,6 +290,7 @@ function TradeCard({
 
 export default function FocusedOptions({ side, power = false }: { side: Side; power?: boolean }) {
   const [budget, setBudgetRaw] = useState('25');
+  const [expiryMode, setExpiryMode] = useState<ExpiryMode>('all');
   useEffect(() => setBudgetRaw(readBudget()), []);
   const setBudget = useCallback((v: string) => {
     setBudgetRaw(v);
@@ -336,6 +340,9 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
   const rowFresh = (r: ScanRow) =>
     r.fresh && (!report?.maxDataAgeSec || (!!r.quoteTime && now - Date.parse(r.quoteTime) <= report.maxDataAgeSec * 1000));
   const budgetN = Math.max(1, Number(budget) || 0);
+  const quoteGate = { now: new Date(now || Date.now()), maxAgeSec: report?.session === 'REGULAR' ? 60 : 180 };
+  const today = etWallClock(quoteGate.now).ymd;
+  const filtered = (r: ScanRow, watch = false) => expiryCandidates((watch ? r.watchContracts?.[side] : r.contracts[side]) ?? [], expiryMode, quoteGate);
   const onBudget = (n: number) => setBudget(String(n));
   // Power Hour panel: power-window trades once 14:38 ET arrives; before that, the regular session's.
   const powerOpen = power && (!live || etMinuteNow() >= 878);
@@ -347,12 +354,12 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
   const active = (expired || !live ? [] : all.filter(({ t }) => t.active)).sort(
     (a, b) =>
       rank(a.t.status) - rank(b.t.status) ||
-      Number(!contractForBudget(a.row.contracts[side], budgetN)) - Number(!contractForBudget(b.row.contracts[side], budgetN)) ||
+      Number(!contractForBudget(filtered(a.row), budgetN, today)) - Number(!contractForBudget(filtered(b.row), budgetN, today)) ||
       Date.parse(b.t.createdAt) - Date.parse(a.t.createdAt),
   );
   const watch = (live && !expired ? report?.rows ?? [] : []).flatMap(r => {
     if (!rowFresh(r) || !r.optionsOpen || !r.watchContracts) return [];
-    const c = contractForBudget(r.watchContracts[side], budgetN, report?.sessionDate ?? undefined, { now: new Date(now), maxAgeSec: report?.session === 'REGULAR' ? 60 : 180 });
+    const c = contractForBudget(filtered(r, true), budgetN, today);
     return c ? [{ symbol: r.symbol, c, spot:r.price }] : [];
   });
   const waiting = (report?.rows ?? []).filter((r) => !pick(r).some((t) => t.side === side && t.active));
@@ -412,6 +419,14 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         </button>
       </div>
 
+      <div className="card space-y-2">
+        <p className="label">Expiration filter</p>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Expiration filter">
+          {EXPIRY_MODES.map(m => <button key={m.value} aria-pressed={expiryMode === m.value} onClick={() => setExpiryMode(m.value)} className={'px-3 py-2 rounded-lg border text-xs font-semibold ' + (expiryMode === m.value ? 'border-sky-500 text-sky-300 bg-sky-500/10' : 'border-tv-border text-gray-300')}>{m.label}</button>)}
+        </div>
+        <p className="text-xs text-gray-400">{expiryMode === '0dte' ? 'Same-day candidates only: 9:40 AM ET until 60 minutes before the cash close; |delta| ≥ 0.25, volume ≥ 100, spread ≤ 15% and 3¢. No chase.' : expiryMode === '1dte' ? 'Exactly one calendar day until expiration. If tomorrow has no listed expiry, no candidate appears.' : expiryMode === 'next-session' ? 'Expiry on the next exchange trading date (Friday to Monday is normally 3 calendar DTE). No substitution if it is not listed.' : 'All fetched expirations; preference for later expirations and stricter gates for same-day contracts.'}</p>
+        <p className="text-xs text-gray-400">Budget is the quoted ask × 100, before fees. For a one-contract trade, use a single exit; an option can lose its entire premium. Broker cutoffs can be earlier than exchange close.</p>
+      </div>
       {error && <p role="alert" className="card text-rose-300">{error}</p>}
       {report?.status === 'RECAP' && (
         <div className="card">
@@ -421,7 +436,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       )}
       {report?.status === 'UNAVAILABLE' && <p className="card text-sm text-rose-300">{report.message}</p>}
       {report?.quarterlyExpiration && <div className="card text-sm text-amber-300">Quarterly expiration session: opening settlement and closing auction flows may distort volume. Volume alone is not direction; require a price trigger and fresh quotes.</div>}
-      {watch.length > 0 && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.map(({symbol,c,spot}) => <div key={c.symbol} className="border-t border-tv-border pt-2"><div className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume}</span></div><ResearchPanel c={c} spot={spot}/></div>)}</div>}
+      {live && !expired && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.length === 0 && <p className="text-xs text-amber-300">No fresh qualified contract within the selected budget and expiration filter. Skipping is a valid outcome.</p>}{watch.map(({symbol,c,spot}) => <div key={c.symbol} className="border-t border-tv-border pt-2"><div className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration} · {expiryLabel(today, c.expiration)}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume} · Spread {((c.ask! - c.bid!) / c.ask! * 100).toFixed(1)}%</span></div><ResearchPanel c={c} spot={spot}/></div>)}</div>}
       {live && !expired && <div className="card space-y-3"><h2 className="font-semibold">Expiration &amp; time-matched volume research</h2><p className="text-xs text-gray-400">Gross strike gamma uses reported open interest and provider Greeks; dealer positioning and direction are unknown. Coverage is of fetched chains, not the whole market. Historical volume requires at least three prior sessions from the same feed.</p>{(report?.rows??[]).filter(r=>rowFresh(r)&&['SPY','QQQ','IWM','XLF'].includes(r.symbol)).map(r=><div key={r.symbol} className="border-t border-tv-border pt-2 text-xs"><b>{r.symbol}</b> · {r.timeMatchedVolume?`${r.timeMatchedVolume.ratio.toFixed(2)}× time-matched volume (${r.timeMatchedVolume.priorSessions} sessions)`:'Time-matched volume unavailable'}{r.gammaResearch?.map(g=><div key={g.expiration} className="mt-1 text-gray-400">{g.expiration} · {Math.round(g.coverage*100)}% gamma coverage · {g.levels.length?g.levels.map(l=>`${money(l.strike)} (${(l.gross/1e6).toFixed(1)}M gross/1%)`).join(' · '):'No valid strike concentration'}</div>)}</div>)}</div>}
       {power && live && report?.session === 'REGULAR' && !powerOpen && (
         <p className="text-xs text-gray-400">Power Hour entries start at 2:38 PM ET. Until then this panel shows the regular session&apos;s plans.</p>
@@ -443,7 +458,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
             t={t}
             budget={budgetN}
             live={live}
-            onBudget={onBudget}
+            expiryMode={expiryMode}
             optionsOpen={report?.optionsOpen ?? true}
             sessionLabel={report?.sessionLabel ?? ''}
           />
@@ -505,3 +520,4 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
     </section>
   );
 }
+

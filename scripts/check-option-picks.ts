@@ -4,7 +4,8 @@
  * card must show the best contract that fits.
  * Run: npx tsx scripts/check-option-picks.ts
  */
-import { cheapestCost, contractForBudget, pickContracts, canOpenPlan } from '../lib/optionPicks';
+import { cheapestCost, contractForBudget, pickContracts, canOpenPlan, expiryCandidates, expiryLabel } from '../lib/optionPicks';
+import { nextTradingDay } from '../lib/marketData/session';
 import type { TradierContract } from '../lib/tradier';
 import type { PlannedTrade } from '../lib/tradePlan';
 
@@ -90,4 +91,33 @@ if (failed) {
   console.error(`\n${failed} check(s) failed`);
   process.exit(1);
 }
-console.log('\nAll option pick checks passed.');
+
+
+
+// Explicit expiration modes. Friday's following session is Monday, not 1DTE.
+{
+  const now = new Date('2026-12-18T15:00:00Z');
+  const gate = {now, maxAgeSec:60};
+  const friday = c({symbol:'fri', expiration:'2026-12-18', delta:.28, bid:.19, ask:.20, bidTime:now.toISOString(), askTime:now.toISOString()});
+  const monday = {...friday,symbol:'mon',expiration:'2026-12-21'};
+  const tuesday = {...friday,symbol:'tue',expiration:'2026-12-22'};
+  const options = [friday,monday,tuesday];
+  check('0DTE exact same-day expiry', expiryCandidates(options,'0dte',gate).map(x=>x.symbol).join() === 'fri');
+  check('no Friday 1DTE substitution', expiryCandidates(options,'1dte',gate).length === 0);
+  check('Friday next trading session is Monday (3 calendar DTE)', expiryCandidates(options,'next-session',gate).map(x=>x.symbol).join() === 'mon' && expiryLabel('2026-12-18',monday.expiration)==='3DTE');
+  check('0DTE stricter delta gate', expiryCandidates([{...friday,delta:.21}],'0dte',gate).length===0);
+  check('0DTE spread gate even in all mode', expiryCandidates([{...friday,bid:.16}],'all',gate).length===0);
+  check('0DTE volume gate', expiryCandidates([{...friday,volume:99}],'0dte',gate).length===0);
+  check('same-day quote staleness', expiryCandidates(options,'0dte',{now:new Date(now.getTime()+61_000),maxAgeSec:60}).length===0);
+  for (const iso of ['2026-12-18T14:35:00Z','2026-12-18T20:01:00Z','2026-12-18T13:00:00Z','2026-12-18T21:01:00Z']) {
+    const at=new Date(iso);
+    check('0DTE unavailable outside conservative entry window - '+iso, expiryCandidates([{...friday,bidTime:iso,askTime:iso}],'0dte',{now:at,maxAgeSec:60}).length===0);
+  }
+  const thursday = '2026-12-17T15:00:00Z';
+  const gateThu={now:new Date(thursday),maxAgeSec:60};
+  check('Thursday 1DTE finds Friday', expiryCandidates([{...friday,bidTime:thursday,askTime:thursday}],'1dte',gateThu).length===1);
+  check('holiday/weekend next session handled', nextTradingDay('2026-12-24')==='2026-12-28');
+}
+if (failed) process.exit(1);
+
+console.log('All option pick and expiration checks passed.');

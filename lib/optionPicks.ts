@@ -1,5 +1,6 @@
 import type { TradierContract } from './tradier';
 import type { PlannedTrade } from './tradePlan';
+import { equitySession, isEquityTradingDay, nextTradingDay } from './marketData/session';
 
 /** Lowest |delta| shown. Below 0.20 a contract is far out of the money and mostly decays. */
 export const MIN_PICK_DELTA = 0.2;
@@ -75,4 +76,44 @@ export function contractForBudget(contracts: readonly TradierContract[], budget:
 export function cheapestCost(contracts: readonly TradierContract[]): number | null {
   const asks = contracts.map((c) => c.ask).filter((a): a is number => a != null);
   return asks.length ? Math.round(Math.min(...asks) * 10000) / 100 : null;
+}
+
+
+/** Display/selection modes use actual NY calendar DTE, not nearest listed expiry. */
+export type ExpiryMode = 'all' | '0dte' | '1dte' | 'next-session';
+
+export function calendarDte(today: string, expiration: string): number {
+  return (Date.parse(expiration + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86_400_000;
+}
+
+/** Conservative research defaults, not a proven trading edge. Re-evaluate at display time. */
+export function expiryCandidates(
+  contracts: readonly TradierContract[],
+  mode: ExpiryMode,
+  freshness: ContractFreshness,
+): TradierContract[] {
+  const s = equitySession(freshness.now);
+  const today = s.todayEt;
+  const next = nextTradingDay(today);
+  return contracts.filter(c => {
+    const d = calendarDte(today, c.expiration);
+    if (!Number.isInteger(d) || d < 0 || !isEquityTradingDay(c.expiration)) return false;
+    if (mode === '0dte' && d !== 0 || mode === '1dte' && d !== 1 ||
+        mode === 'next-session' && c.expiration !== next) return false;
+    if (!hasFreshContractQuote(c, freshness)) return false;
+    if (d !== 0) return true;
+    // Same-day purchases need time to develop. This intentionally excludes
+    // opening auction, pre-market and the last hour (also on early closes).
+    return s.session === 'REGULAR' && s.minutesEt >= 580 &&
+      s.closeMin != null && s.closeMin - s.minutesEt >= 60 &&
+      c.delta != null && Math.abs(c.delta) >= 0.25 &&
+      (c.volume ?? 0) >= 100 &&
+      c.bid != null && c.ask != null && c.bid > 0 && c.ask >= c.bid &&
+      c.ask - c.bid <= Math.min(0.03, c.ask * 0.15) + 1e-9;
+  });
+}
+
+export function expiryLabel(today: string, expiration: string): string {
+  const d = calendarDte(today, expiration);
+  return Number.isInteger(d) && d >= 0 ? `${d}DTE` : 'Expiry unavailable';
 }
