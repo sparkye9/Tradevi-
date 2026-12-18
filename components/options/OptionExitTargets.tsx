@@ -1,0 +1,25 @@
+'use client';
+import {useState} from 'react';
+import {optionExitTargets,type ExitLevels,type ExitHorizon,type ExitTick} from '@/lib/optionExitTargets';
+import type {TradierContract} from '@/lib/tradier';
+const money=(n:number|null|undefined)=>n==null?'—':'$'+n.toFixed(2);
+const et=(s:string)=>new Date(s).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'});
+export default function OptionExitTargets({c,spot,levels,nowMs,confirmed}:{c:TradierContract;spot:number|null;levels:ExitLevels;nowMs?:number;confirmed:boolean}){
+ const [minutes,setMinutes]=useState<ExitHorizon>(15),[tick,setTick]=useState<ExitTick>(.01),[fill,setFill]=useState(''),[copyState,setCopyState]=useState('');
+ const now=new Date(nowMs||Date.now());
+ const plan=spot==null?null:optionExitTargets(c,spot,levels,now,minutes,tick,fill.trim()===''?undefined:Number(fill));
+ const lines=plan?[plan.t1,plan.t2].map((t,i)=>'T'+(i+1)+': '+(t?.profitable&&t.limit!=null?money(t.limit)+' premium (underlying '+money(t.level)+', est. P/L '+money(t.pnl)+')':'No positive modeled limit')):[];
+ const copyText=plan?[c.symbol,c.expiration+' '+c.strike+' '+c.type,'Research snapshot '+plan.asOf,'Cost basis '+money(plan.cost),...lines,'Underlying invalidation '+money(levels.stop),'Time exit by '+et(plan.deadline)+' ET','Conditional '+minutes+'m model, 25% IV crush; no guaranteed fills.'].join('\n'):'';
+ async function copy(){try{await navigator.clipboard.writeText(copyText);setCopyState('Copied snapshot');}catch{setCopyState('Copy unavailable — use displayed prices.');}}
+ return <section aria-label="Option premium exit targets" className="rounded-xl border border-sky-700/60 bg-sky-950/20 p-3 space-y-2 min-w-0">
+ <div className="flex flex-wrap justify-between gap-1"><h3 className="font-bold text-sm text-sky-200">Option sell-limit targets</h3><span className="text-[11px] text-gray-400">{confirmed?'Conditional exit model':'Planning only · wait for entry'}</span></div>
+ <p className="text-xs text-gray-400">Premium per share (broker limit price), not the underlying price. Estimated at the underlying target with 25% relative IV crush and current spread.</p>
+ <div className="grid grid-cols-3 gap-1" role="group" aria-label="Target arrival time">{([5,15,30] as const).map(m=><button key={m} aria-pressed={minutes===m} onClick={()=>setMinutes(m)} className={'min-h-[44px] rounded border text-xs '+(minutes===m?'border-sky-500 text-sky-200':'border-tv-border')}>{m} min</button>)}</div>
+ <div className="grid grid-cols-2 gap-2"><label className="text-xs text-gray-400">Actual buy fill (optional)<input type="number" min=".01" step=".01" inputMode="decimal" placeholder={c.ask?.toFixed(2)??'—'} value={fill} onChange={e=>setFill(e.target.value)} className="input w-full min-h-[44px] mt-1"/></label><label className="text-xs text-gray-400">Broker tick size<select className="input w-full min-h-[44px] mt-1" value={tick} onChange={e=>setTick(Number(e.target.value) as ExitTick)}><option value=".01">$0.01</option><option value=".05">$0.05</option><option value=".10">$0.10</option></select></label></div>
+ {plan?<><div className="grid grid-cols-2 gap-2">{[plan.t1,plan.t2].map((t,i)=><div key={i} className="rounded-lg border border-tv-border p-2 min-w-0"><p className="text-xs text-gray-400">{i===0?'T1 · first exit':'T2 · extended exit'}</p><p className={'font-mono text-xl font-bold '+(t?.profitable?'text-emerald-300':'text-gray-400')}>{t?.profitable?money(t.limit):'—'}</p><p className="text-xs text-gray-300">Underlying {money(i===0?levels.target1:levels.target2)}</p><p className="text-xs">{t?.profitable?money(t.pnl)+' net / contract · '+t.returnPct?.toFixed(1)+'%':'No positive modeled limit at this horizon'}</p></div>)}</div>
+ <div className="grid grid-cols-2 gap-2 text-xs"><div><p className="text-gray-400">Underlying invalidation</p><b className="text-rose-300">{money(levels.stop)}</b><p>Model bid {money(plan.stopBid)} · {money(plan.stopPnl)} P/L</p></div><div><p className="text-gray-400">Time exit no later than</p><b>{et(plan.deadline)} ET</b><p>Max premium loss {money(plan.maxPremiumLoss)}</p></div></div>
+ <p className="text-xs text-gray-400">Cost basis {money(plan.cost)} · assumed $0.10 round-trip fees · checked {et(plan.asOf)} ET. One contract: choose one exit; do not submit two sell orders for the same contract.</p>
+ <button className="btn min-h-[44px] w-full" onClick={()=>void copy()}>Copy target snapshot</button>{copyState&&<p role="status" className="text-xs">{copyState}</p>}</>:<p className="text-xs text-amber-300">No current exit model: stale quotes, invalid fill, target passed, or selected horizon exceeds time exit. No limit price fabricated.</p>}
+ <p className="text-[11px] text-gray-500">Conditional model only, not an execution instruction or fill probability. Verify valid broker tick, fees, expiry cutoff and live bid. A sell limit does not protect against losses; modeled stop bid is not a stop order. Targets change with quotes and time; copied snapshot is fixed.</p>
+ </section>;
+}

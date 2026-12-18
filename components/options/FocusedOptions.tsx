@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import DailyBattlePlan from '@/components/options/DailyBattlePlan';
 import GRMarketContext from '@/components/options/GRMarketContext';
+import OptionExitTargets from '@/components/options/OptionExitTargets';
 import GRStrategyPanel from '@/components/options/GRStrategyPanel';
 import MarketWatch from '@/components/options/MarketWatch';
 import OptionDiscovery from '@/components/options/OptionDiscovery';
@@ -252,6 +253,7 @@ function TradeCard({
         </div>
       )}
 
+      {c && <OptionExitTargets key={c.symbol+t.id} c={c} spot={row.price} levels={{entry:t.entry,stop:t.stop,target1:t.target1,target2:t.target2,exitBy:t.exitBy}} confirmed={t.status==='ENTERED'}/>}
       {c && <ResearchPanel c={c} spot={row.price} target={t.target1}/>}
       <div>
         <p className="label mb-1">Timeline (ET)</p>
