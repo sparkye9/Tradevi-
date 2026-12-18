@@ -4,7 +4,7 @@
  * dashboard API and the Put Hunter API.
  */
 import { fetchEconomicCalendar } from '../economicCalendar';
-import { equitySession } from '../marketData/session';
+import { equitySession,etWallClock } from '../marketData/session';
 import { DEFAULT_REGIME_CONFIG, DEFAULT_RISK_CONFIG, type CategoryId } from './config';
 import { fomcCatalysts, weeklyCatalysts, type Catalyst } from './catalysts';
 import { classifyRegime, regimeFacts, type RegimeResult } from './regime';
@@ -68,11 +68,20 @@ export function scoreHistory(data: MarketDataset, sessions: number) {
 }
 
 export async function buildMarketView(data: MarketDataset, now: Date = new Date()): Promise<MarketView> {
-  const asOf = latestSession(data) ?? now.toISOString().slice(0, 10);
-  const score = computeRiskScore(data, { asOf, mode: 'close', config: DEFAULT_RISK_CONFIG });
-  const facts = regimeFacts(data, asOf, 'close', score, DEFAULT_REGIME_CONFIG);
-  const regime = classifyRegime(facts, score.score);
-  const today = now.toISOString().slice(0, 10);
+  const expected=equitySession(now).lastCompletedSession;
+  const latest=latestSession(data);
+  const asOf=latest&&latest<expected?latest:expected;
+  const current:MarketDataset={...data,series:{}};
+  for(const [id,s] of Object.entries(data.series)){
+    const dates=s.kind==='bars'?s.bars.filter(b=>b.date<=asOf).map(b=>b.date):s.points.filter(p=>p.date<=asOf&&(p.availableOn??p.date)<=asOf).map(p=>p.date);
+    const last=dates.at(-1),maxDays=/weekly/i.test(s.meta.freshness)?15:7;
+    if(last&&(Date.parse(asOf)-Date.parse(last))/86400000<=maxDays)current.series[id]=s.kind==='bars'?{...s,bars:s.bars.filter(b=>b.date<=asOf)}:{...s,points:s.points.filter(p=>p.date<=asOf&&(p.availableOn??p.date)<=asOf)};
+  }
+  const score = computeRiskScore(current, { asOf, mode: 'close', config: DEFAULT_RISK_CONFIG });
+  const facts = regimeFacts(current, asOf, 'close', score, DEFAULT_REGIME_CONFIG);
+  const regime=classifyRegime(facts,score.score);
+  if(score.coverage<.55||asOf!==expected||!current.series.VIX||!current.series.SPY){regime.insufficient=true;regime.why.unshift('Current risk score has insufficient or stale core coverage; research only.');}
+  const today=etWallClock(now).ymd;
   let catalysts: Catalyst[] = fomcCatalysts(today, addDays(today, 120));
   let catalystError: string | undefined;
   try {
@@ -88,11 +97,11 @@ export async function buildMarketView(data: MarketDataset, now: Date = new Date(
     session: equitySession(now).session,
     score,
     regime,
-    history: scoreHistory(data, 120),
+    history: scoreHistory({...data,series:{...data.series,...(data.series.SPY?.kind==='bars'?{SPY:{...data.series.SPY,bars:data.series.SPY.bars.filter(b=>b.date<=asOf)}}:{})}},120),
     catalysts,
     catalystError,
     series: seriesStatus(data),
     errors: data.errors,
-    keyLevels: ['SPY', 'QQQ', 'IWM', 'DIA'].map((s) => keyLevels(data, s)),
+    keyLevels: ['SPY', 'QQQ', 'IWM', 'DIA'].map((s) => keyLevels(current,s)),
   };
 }

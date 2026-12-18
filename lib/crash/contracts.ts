@@ -32,6 +32,8 @@ export interface PutContract {
   iv: number | null;
   /** ISO time the Greeks were computed. */
   greeksUpdatedAt: string | null;
+  bidTime?: string | null;
+  askTime?: string | null;
   source: string;
 }
 

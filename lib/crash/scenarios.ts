@@ -25,6 +25,7 @@ export interface ScenarioInput {
   S: number;
   K: number;
   dte: number;
+  remainingDays?: number;
   /** Price paid per share (ask or a limit). */
   entry: number;
   /** Current mid per share, used to back out the model's IV. */
@@ -93,18 +94,19 @@ export function shockedIv(input: { K: number; S: number; baseIv: number; smile?:
 
 export function runScenarios(inp: ScenarioInput, priceShocks: number[], ivShocks: number[]): ScenarioResult {
   const steps = inp.steps ?? 150;
-  const T = inp.dte / 365;
+  const remaining=inp.remainingDays??inp.dte;
+  const T=Math.max(0,remaining)/365;
   const base = { type: inp.type, S: inp.S, K: inp.K, T, r: inp.r, q: inp.q };
   const implied = inp.mid != null && inp.mid > 0 && T > 0 ? impliedVolAmerican(base, inp.mid, steps) : null;
   const baseIv = implied ?? inp.iv;
-  const holdDays = Math.max(0, Math.min(inp.holdDays ?? Math.round(inp.dte / 2), Math.max(0, inp.dte - 1)));
+  const holdDays = Math.max(0, Math.min(inp.holdDays ?? Math.round(inp.dte / 2), Math.max(0,remaining-(inp.remainingDays==null?1:1/1440))));
   const entryC = inp.entry * 100;
   const sign = inp.type === 'put' ? -1 : 1;
   let skewModel: 'sticky-moneyness' | 'flat' = 'flat';
 
   const grid = (days: number): ScenarioCell[] => {
     const out: ScenarioCell[] = [];
-    const Th = Math.max(0, (inp.dte - days) / 365);
+    const Th = Math.max(0, (remaining-days)/365);
     for (const ps of priceShocks) {
       const S2 = inp.S * (1 + ps);
       for (const vs of ivShocks) {
@@ -133,7 +135,7 @@ export function runScenarios(inp: ScenarioInput, priceShocks: number[], ivShocks
     maxLoss: entryC,
     breakeven: inp.K + sign * inp.entry,
     holdDays,
-    daysRemainingAtHold: inp.dte - holdDays,
+    daysRemainingAtHold:Math.max(0,remaining-holdDays),
     now,
     hold,
     expiry,

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { rateLimit } from '@/lib/rateLimit';
 import { buildDataset } from '@/lib/crash/providers/dataset';
 import { buildMarketView } from '@/lib/crash/market';
+import {putTerminalOdds} from '@/lib/crash/liveGuards';
+import {yearsToExpiry} from '@/lib/crash/pricing';
 import { huntPuts } from '@/lib/crash/hunter';
 import { etfBars } from '@/lib/crash/providers/fetchers';
 import { getHistory } from '@/lib/crash/history/service';
@@ -32,6 +34,7 @@ export interface SmallRow {
   /** The same, expressed as an SPY fall using the fund's beta. */
   spyDrop: number | null;
   chanceWorthless: number | null;
+  quoteWarning?: string | null;
   price: number;
   /** Multiples of the price paid at expiration, and the best intrinsic value on the way. */
   paths: { id: 'median' | 'worstPast' | 'worseThanEver'; atExpiry: number; best: number }[];
@@ -102,7 +105,8 @@ export async function GET(request: Request) {
         errors.push({ symbol: s.sym, error: s.hunt.failed });
         continue;
       }
-      const S = s.hunt.underlyingPrice;
+      if(s.hunt.error||s.hunt.partialErrors.length)errors.push({symbol:s.sym,error:s.hunt.error??s.hunt.partialErrors.join('; ')});
+      const S=s.hunt.underlyingPrice;
       if (S == null) continue;
       const bta = s.beta ?? null;
       for (const r of s.hunt.rows) {
@@ -112,7 +116,7 @@ export async function GET(request: Request) {
         const cost = ask * 100;
         if (cost > budget + 1e-9) continue;
         const fundDrop = r.ev.declineToBreakeven;
-        const b = bta ?? 1;
+        const b=bta;
         rows.push({
           symbol: c.symbol,
           underlying: s.sym,
@@ -130,9 +134,10 @@ export async function GET(request: Request) {
           fundDrop,
           beta: bta,
           spyDrop: fundDrop != null && bta && bta > 0.05 ? fundDrop / bta : null,
-          chanceWorthless: c.delta != null ? 1 - Math.abs(c.delta) : null,
+          chanceWorthless:!r.quoteWarning&&c.iv!=null?putTerminalOdds(S,c.strike,ask,yearsToExpiry(c.expiration,now),c.iv,s.hunt.riskFree,s.hunt.dividendYield)?.worthless??null:null,
           price: S,
-          paths: relPaths.map((p) => ({
+          quoteWarning:r.quoteWarning,
+          paths:b==null?[]:relPaths.filter(p=>p.rel.length>Math.round(c.dte*252/365)).map((p)=>({
             id: p.id,
             atExpiry: putAtExpiry({ S, K: c.strike, dte: c.dte, beta: b, rel: p.rel }) / ask,
             best: bestIntrinsicOnPath({ S, K: c.strike, dte: c.dte, beta: b, rel: p.rel }) / ask,

@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import CrashResearchCenter from '@/components/crash/CrashResearchCenter';
 import Link from 'next/link';
 import ActivityResearch from '@/components/options/ActivityResearch';
 import { RefreshCw } from 'lucide-react';
@@ -270,6 +271,7 @@ export default function CrashIntelligencePage() {
     load(list);
   }, [load]);
 
+  useEffect(()=>{const t=setInterval(()=>{if(document.visibilityState==='visible')void load(imports);},180000);return()=>clearInterval(t);},[imports,load]);
   const byCat = useMemo(() => {
     const m = new Map<string, IndicatorReading[]>();
     for (const r of view?.score.indicators ?? []) m.set(r.category, [...(m.get(r.category) ?? []), r]);
@@ -305,6 +307,7 @@ export default function CrashIntelligencePage() {
         <ActivityResearch long />
       </div>
 
+      <CrashResearchCenter view={view}/>
       <StartHere />
 
       <LearnBox
