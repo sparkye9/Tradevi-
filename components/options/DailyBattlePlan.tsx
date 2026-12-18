@@ -4,9 +4,10 @@ import Link from 'next/link';
 import type {BattleReport} from '@/app/api/options/battle-plan/route';
 import type {ScanReport} from '@/app/api/options/callouts/route';
 import {pivotState} from '@/lib/dailyBattlePlan';
+import {viewGRStage} from '@/lib/grAlertView';
 import {affordableDiscovery,discoveryQuoteStatus} from '@/lib/optionDiscovery';
 import {optionResearch} from '@/lib/intradayOptionResearch';
-import {etWallClock,equitySession} from '@/lib/marketData/session';
+import {etWallClock,equitySession,nextTradingDay} from '@/lib/marketData/session';
 import {expiryLabel,type ExpiryMode} from '@/lib/optionPicks';
 const symbols=['SPY','QQQ','IWM','XSP','NVDA','TSLA','XLF','AMD','AAPL','MARA','IBIT','BITO'];
 const money=(v:number|null|undefined)=>v==null?'—':'$'+v.toFixed(2);
@@ -22,15 +23,17 @@ export default function DailyBattlePlan({report,side,budget,mode,nowMs,auto}:{re
  const [symbol,setSymbol]=useState('SPY'),[data,setData]=useState<BattleReport|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[refresh,setRefresh]=useState(0);
  const now=new Date(nowMs||Date.now()),s=equitySession(now),day=s.todayEt+':'+s.lastCompletedSession+':'+s.session;
  useEffect(()=>{let cancelled=false;const load=(force=false)=>{setLoading(true);setError('');read(symbol,mode,day,force).then(d=>{if(!cancelled)setData(d);}).catch(e=>{if(!cancelled)setError(String(e.message??e));}).finally(()=>{if(!cancelled)setLoading(false);});};load(refresh>0);const timer=auto?setInterval(()=>load(),90000):null;return()=>{cancelled=true;if(timer)clearInterval(timer);};},[symbol,mode,day,auto,refresh]);
- const d=data?.symbol===symbol&&data.mode===mode&&data.referenceDate===s.lastCompletedSession?data:null;
+ const planDate=s.tradingDay&&s.minutesEt<(s.closeMin??0)?s.todayEt:nextTradingDay(s.todayEt);
+ const d=data?.symbol===symbol&&data.mode===mode&&data.referenceDate===s.lastCompletedSession&&data.planDate===planDate&&etWallClock(new Date(data.asOf)).ymd===s.todayEt?data:null;
  const levels=d?.levels,row=report?.rows.find(r=>r.symbol===symbol);
  const ts=now.getTime(),quoteAge=row?.quoteTime?ts-Date.parse(row.quoteTime):Infinity;
- const fresh=report?.status==='LIVE'&&row?.fresh&&quoteAge>=-5000&&quoteAge<=(report.maxDataAgeSec??45)*1000&&d?.planDate===s.todayEt;
+ const reportAge=report?ts-Date.parse(report.asOf):Infinity;
+ const fresh=Boolean(report?.status==='LIVE'&&row?.fresh&&quoteAge>=-5000&&quoteAge<=(report.maxDataAgeSec??45)*1000&&reportAge>=-5000&&reportAge<=(report.refreshSec+60)*1000&&d?.planDate===s.todayEt);
  const state=levels?.support&&fresh?pivotState(row?.gr?.recent5m??[],levels.support.price,levels.zoneWidth,ts):'Waiting for live plan-session bars';
- const alerts=fresh?(row?.gr?.signals??[]).filter(a=>a.side===side&&['READY','DEVELOPING','CONFIRMED'].includes(a.stage)&&ts-Date.parse(a.stageAt)>=-5000&&ts-Date.parse(a.stageAt)<=120000):[];
+ const alerts=fresh?(row?.gr?.signals??[]).map(a=>({...a,stage:viewGRStage(a,row?.price??null,fresh,ts)})).filter(a=>a.side===side&&['READY','DEVELOPING','CONFIRMED'].includes(a.stage)):[];
  const matches=useMemo(()=>d?affordableDiscovery([{group:0,source:'Tradier',fetchedAt:d.asOf,rows:[{symbol:d.symbol,count:d.contracts.length,contracts:d.contracts,expirations:d.expiry?[d.expiry]:[],error:d.chainError,failures:[]}]}],side,budget,mode,new Date(ts)).filter(m=>m.c.ask!*100+.10<=budget+1e-8).slice(0,3):[],[d,side,budget,mode,ts]);
  const spotAge=d?.spotAt?ts-Date.parse(d.spotAt):Infinity;
- const move=d?.move&&s.session==='REGULAR'&&ts-Date.parse(d.move.asOf)<=60000&&spotAge<=60000?d.move:null;
+ const move=d?.move&&s.session==='REGULAR'&&ts-Date.parse(d.move.asOf)>=-5000&&ts-Date.parse(d.move.asOf)<=60000&&spotAge>=-5000&&spotAge<=60000?d.move:null;
  const model=matches[0]&&d?.spot!=null&&spotAge>=-5000&&spotAge<=60000&&s.session==='REGULAR'?optionResearch(matches[0].c,d.spot,now,side==='call'?levels?.resistance?.price:levels?.lower[1]?.price):null;
  return <section aria-label="Daily Battle Plan" className="card min-w-0 space-y-3">
  <div className="flex flex-wrap justify-between gap-2"><div><h2 className="text-lg font-bold">Daily Battle Plan</h2><p className="text-xs text-gray-400">Higher-timeframe levels · conditional GR research, not a trade call.</p></div><button className="btn min-h-[44px]" disabled={loading} onClick={()=>setRefresh(v=>v+1)}>{loading?'Loading…':'Refresh plan'}</button></div>
