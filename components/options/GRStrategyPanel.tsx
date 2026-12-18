@@ -1,6 +1,7 @@
 'use client';
 import {useMemo,useState} from 'react';
 import Link from 'next/link';
+import OptionExitTargets from './OptionExitTargets';
 import type {ScanReport} from '@/app/api/options/callouts/route';
 import type {GRStage} from '@/lib/grStrategy';
 import type {ExpiryMode} from '@/lib/optionPicks';
@@ -49,6 +50,7 @@ function SignalCard({row,s,stage,fresh,budget,mode,ts}:{row:ScanReport['rows'][n
     <div className="flex flex-wrap gap-1 text-xs"><span className="pill">5m {s.trend5}</span><span className="pill">15m {s.trend15}</span><span className="pill">{s.volumeRatio?.toFixed(2)??'—'}× minute vol.</span></div>
     {s.zone&&<p className="text-xs text-gray-400">Zone {money(s.zone[0])}–{money(s.zone[1])}</p>}
     <div className="border-t border-tv-border pt-2">{best?<><p className="text-xs text-gray-400">Budget-matched research · {candidates.length} ranked (up to 10)</p><p className="font-semibold text-sm">{money(best.c.strike)} {s.side.toUpperCase()} · {best.c.expiration} · {best.dte}DTE</p><p className="text-sm font-mono">{money(best.cost)} est. incl. fees · Δ {best.c.delta?.toFixed(2)} · Γ {best.c.gamma?.toFixed(3)??'—'} · Θ {best.c.theta?.toFixed(3)??'—'}</p><p className="text-xs text-gray-400">Bid/ask {money(best.c.bid!)} / {money(best.c.ask!)} · Vol {best.c.volume??'—'} · OI {best.c.openInterest??'—'} · {(best.spread*100).toFixed(1)}% spread</p>{best.modelAvailable?<div className="grid grid-cols-3 gap-1 text-xs mt-2"><div><p className="text-gray-400">Target + IV crush</p><b>{best.target?money(best.target.pnlUsd):'—'}</b></div><div><p className="text-gray-400">Flat + IV crush</p><b>{best.flat?money(best.flat.pnlUsd):'—'}</b></div><div><p className="text-gray-400">Adverse</p><b>{best.adverse?money(best.adverse.pnlUsd):'—'}</b></div></div>:<p className="text-xs text-amber-300">Premium model unavailable for this quote.</p>}<p className="text-[11px] text-gray-500 mt-1">{best.horizon}m theoretical P/L scenarios, not forecasts or fills. Assumed round-trip fees {money(GR_ASSUMED_ROUND_TRIP_FEE)}.</p></>:<p className="text-xs text-gray-400">{!row.optionsOpen?'Options execution window not open for this symbol.':!fresh?'Underlying feed stale.':'No fresh matching contract at this budget and expiration yet.'}</p>}</div>
+    {best&&<OptionExitTargets key={best.c.symbol+s.id} c={best.c} spot={row.price} levels={{entry:s.entry,stop:s.stop,target1:(s.entry+s.target)/2,target2:s.target,exitBy:s.powerHour?'15:20 ET':undefined}} nowMs={ts} confirmed={stage==='CONFIRMED'}/>}
     <details className="text-xs text-gray-400"><summary className="cursor-pointer min-h-[36px]">Why this stage?</summary>{s.reasons.map((r,i)=><p key={i} className="mb-1">{r}</p>)}</details>
   </article>
 }
