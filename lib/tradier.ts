@@ -107,6 +107,7 @@ export type OptionRow = {
   trade_date?: number | null;
   last?: number | null;
   underlying?: string;
+  contract_size?: number;
   greeks?: {
     delta?: number;
     gamma?: number;
@@ -128,7 +129,13 @@ export async function fetchChain(symbol: string, expiration: string, token: stri
   return Array.isArray(raw)?raw:raw?[raw]:[];
 }
 
-const epochIso = (ms: number | null | undefined) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : null);
+// Tradier documents epoch seconds in chain responses; some quote feeds emit ms.
+export function tradierEpochIso(value: number | null | undefined): string | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
+  const ms = value < 1e12 ? value * 1000 : value;
+  const d = new Date(ms);
+  return Number.isFinite(d.getTime()) ? d.toISOString() : null;
+}
 
 /** Open (unexpired) expirations for a symbol, ascending. */
 export async function fetchExpirations(symbol: string, token: string, now = new Date()): Promise<string[]> {
@@ -290,8 +297,8 @@ export async function fetchTradierOptions(
       bid: opt.bid ?? null,
       ask: opt.ask ?? null,
       greeksUpdated: opt.greeks?.updated_at ?? '',
-      bidTime: epochIso(opt.bid_date),
-      askTime: epochIso(opt.ask_date),
+      bidTime: tradierEpochIso(opt.bid_date),
+      askTime: tradierEpochIso(opt.ask_date),
     });
   }
 
@@ -352,10 +359,11 @@ export async function fetchTradierQuotes(symbols: string[]): Promise<TradierQuot
     high: r.high ?? null,
     low: r.low ?? null,
     open: r.open ?? null,
-    quoteTime: r.trade_date ? new Date(r.trade_date).toISOString() : null,
+    quoteTime: tradierEpochIso(r.trade_date),
     exchange: r.exch ?? null,
     prevClose: r.prevclose ?? null,
   }));
 
   return { quotes, source: 'Tradier', lastUpdated: now };
 }
+
