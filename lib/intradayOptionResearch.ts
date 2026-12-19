@@ -40,7 +40,7 @@ export function optionResearch(c:TradierContract, spot:number, now:Date, target?
   }
   return {modelIv:iv,expectedMove30:spot*iv*Math.sqrt(30/(365*1440)),scenarios,asOf:now.toISOString(),cost:round(ask*100+.05)};
 }
-export type GammaLeg={strike:number;expiration:string;side:'call'|'put';gamma:number|null;openInterest:number|null};
+export type GammaLeg={strike:number;expiration:string;side:'call'|'put';gamma:number|null;openInterest:number|null;updatedAt?:string|null;multiplier?:number};
 export type GammaLevel={strike:number;call:number;put:number;gross:number};
 export type GammaResearch={expiration:string;coverage:number;covered:number;total:number;levels:GammaLevel[]};
 /** Gross gamma sensitivity by strike for a 1% move, in dollars. Dealer sign is unknown. */

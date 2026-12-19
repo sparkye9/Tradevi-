@@ -306,7 +306,7 @@ export async function fetchTradierOptions(
 
   contracts.sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0));
 
-  return { contracts, source: 'Tradier', lastUpdated: now, gammaLegs: filter?.includeGamma ? allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,expiration:o.expiration_date,side:o.option_type==='call'?'call':'put',gamma:o.greeks?.gamma??null,openInterest:o.open_interest??null})) : undefined, failedExpirations: expirationsToFetch.filter((_, i) => settled[i].status === 'rejected'), activity:summarizeActivity(allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,side:o.option_type==='call'?'call':'put',expiration:o.expiration_date,volume:o.volume??null,openInterest:o.open_interest??null,bid:o.bid??null,ask:o.ask??null}))) };
+  return { contracts, source: 'Tradier', lastUpdated: now, gammaLegs: filter?.includeGamma ? allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,expiration:o.expiration_date,side:o.option_type==='call'?'call':'put',gamma:o.greeks?.gamma??null,openInterest:o.open_interest??null,updatedAt:o.greeks?.updated_at??null,multiplier:o.contract_size})) : undefined, failedExpirations: expirationsToFetch.filter((_, i) => settled[i].status === 'rejected'), activity:summarizeActivity(allOptions.filter(o=>o.option_type==='call'||o.option_type==='put').map(o=>({strike:o.strike,side:o.option_type==='call'?'call':'put',expiration:o.expiration_date,volume:o.volume??null,openInterest:o.open_interest??null,bid:o.bid??null,ask:o.ask??null}))) };
 }
 
 type QuoteRow = {

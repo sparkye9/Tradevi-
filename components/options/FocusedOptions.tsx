@@ -4,6 +4,7 @@ import Link from 'next/link';
 import DailyBattlePlan from '@/components/options/DailyBattlePlan';
 import GRMarketContext from '@/components/options/GRMarketContext';
 import OptionExitTargets from '@/components/options/OptionExitTargets';
+import GexCallout from '@/components/options/GexCallout';
 import GRStrategyPanel from '@/components/options/GRStrategyPanel';
 import MarketWatch from '@/components/options/MarketWatch';
 import OptionDiscovery from '@/components/options/OptionDiscovery';
@@ -377,9 +378,9 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
           {power ? 'Power Hour · entries 14:38, exit by 15:20 ET' : 'Signal desk · 23/5 — regular, pre-market, after-hours and overnight'}
           {report && report.status === 'LIVE' ? ` · now: ${report.sessionLabel} · data: ${report.source}` : ''}
         </p>
-        <h1 className="text-2xl sm:text-3xl font-bold mt-1">{side === 'call' ? 'Calls' : 'Puts'}</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold mt-1">{power ? 'Power Hour · ' : ''}{side === 'call' ? 'Calls' : 'Puts'}</h1>
         <p className="text-sm text-gray-400 mt-1">
-          Finds setups as volume builds — before and with the big buyers and sellers — with entry, stop, two targets and a time exit.
+          Set your budget, check the live callouts, then review GEX levels. Research tools are below.
         </p>
       </header>
 
@@ -442,20 +443,15 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       )}
       {report?.status === 'UNAVAILABLE' && <p className="card text-sm text-rose-300">{report.message}</p>}
       {report?.quarterlyExpiration && <div className="card text-sm text-amber-300">Quarterly expiration session: opening settlement and closing auction flows may distort volume. Volume alone is not direction; require a price trigger and fresh quotes.</div>}
-      <DailyBattlePlan report={report} side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>
-      <GRMarketContext auto={auto}/>
-      <GRStrategyPanel report={report} side={side} budget={budgetN} mode={expiryMode} nowMs={now} expired={expired} power={power}/>
-      <OptionDiscovery side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>
-      {live && !expired && report?.rows.some(r=>r.optionsOpen) && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.length === 0 && <p className="text-xs text-amber-300">No fresh qualified entry contract in the sampled signal symbols.</p>}{watch.map(({symbol,c,spot}) => <div key={c.symbol} className="border-t border-tv-border pt-2"><div className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration} · {expiryLabel(today, c.expiration)}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume} · Spread {((c.ask! - c.bid!) / c.ask! * 100).toFixed(1)}%</span></div><ResearchPanel c={c} spot={spot}/></div>)}</div>}
-      {live && !expired && report?.session === 'REGULAR' && <div className="card space-y-3"><h2 className="font-semibold">Expiration &amp; time-matched volume research</h2><p className="text-xs text-gray-400">Gross strike gamma uses reported open interest and provider Greeks; dealer positioning and direction are unknown. Coverage is of fetched chains, not the whole market. Historical volume requires at least three prior sessions from the same feed.</p>{(report?.rows??[]).filter(r=>rowFresh(r)&&['SPY','QQQ','IWM','XLF'].includes(r.symbol)).map(r=><div key={r.symbol} className="border-t border-tv-border pt-2 text-xs"><b>{r.symbol}</b> · {r.timeMatchedVolume?`${r.timeMatchedVolume.ratio.toFixed(2)}× time-matched volume (${r.timeMatchedVolume.priorSessions} sessions)`:'Time-matched volume unavailable'}{r.gammaResearch?.map(g=><div key={g.expiration} className="mt-1 text-gray-400">{g.expiration} · {Math.round(g.coverage*100)}% gamma coverage · {g.levels.length?g.levels.map(l=>`${money(l.strike)} (${(l.gross/1e6).toFixed(1)}M gross/1%)`).join(' · '):'No valid strike concentration'}</div>)}</div>)}</div>}
       {power && live && report?.session === 'REGULAR' && !powerOpen && (
         <p className="text-xs text-gray-400">Power Hour entries start at 2:38 PM ET. Until then this panel shows the regular session&apos;s plans.</p>
       )}
 
+      <h2 className="text-lg font-bold">Trade callouts · entry, stop &amp; exits</h2>
       {live && !expired && active.length === 0 && (
         <div className="card">
-          <h2 className="text-xl font-bold">No confirmed {side} setup in the sampled symbols</h2>
-          <p className="text-sm text-gray-400 mt-1">Signal engine checked {report?.rows.length ?? 0} symbols in this session; this does not mean there are no opportunities in the wider market. Provider refresh: {refreshSec >= 120 ? `${Math.round(refreshSec / 60)} minutes` : `${refreshSec} seconds`}. Broad contract discovery above is independent of active setups.</p>
+          <h2 className="text-xl font-bold">No confirmed {side} trade yet</h2>
+          <p className="text-sm text-gray-400 mt-1">Signal engine checked {report?.rows.length ?? 0} symbols in this session; this does not mean there are no opportunities in the wider market. Provider refresh: {refreshSec >= 120 ? `${Math.round(refreshSec / 60)} minutes` : `${refreshSec} seconds`}. Open research tools below to view unconfirmed contracts.</p>
         </div>
       )}
       {expired && <div className="card text-sm text-amber-300">Scan is more than {refreshSec + 60} seconds old — refresh before acting.</div>}
@@ -475,6 +471,13 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         ))}
       </div>
 
+      <section className="card space-y-3"><h2 className="font-bold">GEX · Where price could go</h2><p className="text-xs text-gray-400">Watch the trigger, nearest target and strongest untouched strike. These are underlying price levels, not option exit prices.</p>{live&&!expired&&report?.session==='REGULAR' ? <div className="grid gap-3 lg:grid-cols-2">{(report?.rows??[]).filter(r=>rowFresh(r)&&r.gex).sort((a,b)=>Number(b.gex?.status==='CONFIRMED')-Number(a.gex?.status==='CONFIRMED')).map(r=><GexCallout key={r.symbol} symbol={r.symbol} g={r.gex!}/>)}{!report?.rows.some(r=>rowFresh(r)&&r.gex)&&<p className="text-xs text-amber-300">No fresh GEX snapshot for the core ETF universe.</p>}</div>:<p className="text-xs text-gray-400">Waiting for fresh regular-session data; no overnight 0DTE signal.</p>}</section>
+      <details className="card space-y-3"><summary className="cursor-pointer font-semibold min-h-[44px] flex items-center">More research &amp; contract discovery</summary><div className="space-y-4">      <DailyBattlePlan report={report} side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>
+      <GRMarketContext auto={auto}/>
+      <GRStrategyPanel report={report} side={side} budget={budgetN} mode={expiryMode} nowMs={now} expired={expired} power={power}/>
+      <OptionDiscovery side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>
+      {live && !expired && report?.rows.some(r=>r.optionsOpen) && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.length === 0 && <p className="text-xs text-amber-300">No fresh qualified entry contract in the sampled signal symbols.</p>}{watch.map(({symbol,c,spot}) => <div key={c.symbol} className="border-t border-tv-border pt-2"><div className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration} · {expiryLabel(today, c.expiration)}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume} · Spread {((c.ask! - c.bid!) / c.ask! * 100).toFixed(1)}%</span></div><ResearchPanel c={c} spot={spot}/></div>)}</div>}
+      {live && !expired && report?.session === 'REGULAR' && <div className="card space-y-3"><h2 className="font-semibold">Expiration &amp; time-matched volume research</h2><p className="text-xs text-gray-400">Gross strike gamma uses reported open interest and provider Greeks; dealer positioning and direction are unknown. Coverage is of fetched chains, not the whole market. Historical volume requires at least three prior sessions from the same feed.</p>{(report?.rows??[]).filter(r=>rowFresh(r)&&['SPY','QQQ','IWM','XLF'].includes(r.symbol)).map(r=><div key={r.symbol} className="border-t border-tv-border pt-2 text-xs"><b>{r.symbol}</b> · {r.timeMatchedVolume?`${r.timeMatchedVolume.ratio.toFixed(2)}× time-matched volume (${r.timeMatchedVolume.priorSessions} sessions)`:'Time-matched volume unavailable'}{r.gammaResearch?.map(g=><div key={g.expiration} className="mt-1 text-gray-400">{g.expiration} · {Math.round(g.coverage*100)}% gamma coverage · {g.levels.length?g.levels.map(l=>`${money(l.strike)} (${(l.gross/1e6).toFixed(1)}M gross/1%)`).join(' · '):'No valid strike concentration'}</div>)}</div>)}</div>}
       {!power && (
         <>
           <MarketWatch side={side} />
@@ -486,6 +489,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         </>
       )}
 
+</div></details>
       <details className="card text-sm">
         <summary className="cursor-pointer font-semibold">Strategy playbook</summary>
         <div className="space-y-2 mt-3 text-gray-300">

@@ -75,9 +75,9 @@ export default function PremarketSniperPage(){
     <header className="space-y-2">
       <p className="text-xs uppercase tracking-widest text-tv-amber">TradeV · Market preparation</p>
       <h1 className="text-2xl font-bold">Pre-Market Sniper</h1>
-      <p className="text-gray-400">Scans around the clock on trading days: overnight 9 PM–4 AM, pre-market 4–9:30 AM, regular hours 9:30–4 PM and after-hours 4–8 PM ET. Closed on weekends, exchange holidays and the 8–9 PM pause. Freshness-gated market data; manual orders only.</p>
+      <p className="text-gray-400">Find early-session price levels for quick scalps or holds into the open. Select a callout type and review the entry, stop and targets.</p>
       <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm text-amber-200">
-        MANUAL TRADE CALLOUTS — Tradier production requested; overnight quote and bar coverage must be confirmed. PREPARE requires a recent quote and aligned setup; confirm entry and spread manually.
+        Watch = setup forming. Prepare = filters aligned, not an entry confirmation. Stock levels only; check live quotes and broker eligibility.
       </div>
     </header>
 
@@ -112,12 +112,12 @@ export default function PremarketSniperPage(){
     {report&&!visible.length&&report.session!=='CLOSED'&&<div className="rounded-xl border border-tv-border p-5 space-y-2"><h2 className="font-semibold">No qualifying observations right now</h2><p className="text-sm text-gray-400">No qualifying fresh setup or the data provider lacks timely session quotes/bars. See each ticker's feed and setup status below. This is an intentional no-trade state — no synthetic prices or invented opportunities.</p></div>}
     <div className="grid gap-4 lg:grid-cols-2">{visible.map(c=><CalloutCard key={c.id} c={c} budget={budget} riskPct={riskPct}/>)}</div>
     <MarketWatch />
-    <details open className="rounded-xl border border-tv-border p-3"><summary className="cursor-pointer text-sm font-semibold">Market scan diagnostics</summary><div className="mt-3">
+    <details className="rounded-xl border border-tv-border p-3"><summary className="cursor-pointer text-sm font-semibold">Market scan diagnostics</summary><div className="mt-3">
     {report?.market&&<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{report.market.map(m=><div key={m.symbol} className="rounded-xl border border-tv-border p-3"><div className="flex justify-between"><b>{m.symbol}</b><span>{m.status}</span></div><p>{m.price===null?'No quote':money(m.price)} · {m.fresh?'Recent trade':'Unavailable / stale'}</p><p className="text-xs text-gray-400">{m.reason}</p></div>)}</div>}
     </div></details>
     {report?.errors&&report.errors.length>0&&<div className="rounded-xl border border-tv-border p-3 text-xs text-amber-300">Feed issues: {report.errors.map(e=>e.symbol+': '+e.error).join(' · ')}</div>}
     <div className="rounded-xl border border-tv-border p-4 space-y-2 text-sm">
-      <h2 className="font-semibold">Signal lifecycle</h2>
+      <h2 className="font-semibold">How to read a callout</h2>
       <p className="text-gray-400">Detect → WATCH → verify current quote and liquidity → independent confirmation → plan entry and stop → monitor → reassess before open. No entry, fill, partial profit, stop or exit is asserted without broker-confirmed execution data.</p>
       <p className="text-gray-400">Quick scalps have a review deadline 5 minutes before their session ends (3:55 AM overnight, 9:25 AM pre-market, 3:55 PM regular, 7:55 PM after-hours). Opening holds are a separate thesis and require a fresh opening-bell assessment, not an automatic extension of a losing scalp. Neither has automatic exit enforcement.</p>
       <p className="text-gray-400">The score describes rule alignment only, not historical win probability. Quote freshness is checked; provider entitlement, spread and execution must still be verified.</p>

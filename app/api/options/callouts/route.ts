@@ -1,3 +1,4 @@
+import { gexRead, type GexRead } from '@/lib/gexCallouts';
 import { scanGR, type GRReport } from '@/lib/grStrategy';
 import { gammaConcentration, timeMatchedVolume, type GammaResearch, type TimeMatchedVolume } from '@/lib/intradayOptionResearch';
 import { historicalVolume, priorSessionLevels } from '@/lib/marketData/volumeHistory';
@@ -53,6 +54,7 @@ export interface ScanRow {
   /** Options tradable for this symbol right now (regular session, or the 7:30–9:25 ET extended options session for broker-eligible symbols). */
   optionsOpen?: boolean;
   gammaResearch?: GammaResearch[];
+  gex?: GexRead;
   timeMatchedVolume?: TimeMatchedVolume | null;
   watchContracts?: { call: TradierContract[]; put: TradierContract[] };
   gr?: GRReport;
@@ -238,7 +240,10 @@ async function scan(now: Date): Promise<ScanReport> {
           if (!row.fresh) row.reason = 'Underlying data aged during the scan — no actionable contract.';
           if (chain && !chain.sourceError && row.fresh) {
             row.activity = chain.activity ?? null;
-            if (chain.gammaLegs && row.price != null) row.gammaResearch = gammaConcentration(chain.gammaLegs,row.price);
+            if (chain.gammaLegs && row.price != null) {
+              row.gammaResearch = gammaConcentration(chain.gammaLegs,row.price);
+              if (regular && CORE_PREP.has(symbol)) row.gex = gexRead(chain.gammaLegs,bars,row.price,checkedAt,row.timeMatchedVolume?.ratio??null,!chain.failedExpirations?.includes(date));
+            }
             const fresh = { now: checkedAt, maxAgeSec: regular ? 60 : 180 };
             const checkedClock = etWallClock(checkedAt);
             const minutesLeft = checkedClock.ymd === date ? optionsCloseMin - checkedClock.minutes : 0;
