@@ -4,6 +4,7 @@ import Link from 'next/link';
 import DailyBattlePlan from '@/components/options/DailyBattlePlan';
 import GRMarketContext from '@/components/options/GRMarketContext';
 import OptionExitTargets from '@/components/options/OptionExitTargets';
+import GexCallout from '@/components/options/GexCallout';
 import GRStrategyPanel from '@/components/options/GRStrategyPanel';
 import MarketWatch from '@/components/options/MarketWatch';
 import OptionDiscovery from '@/components/options/OptionDiscovery';
@@ -444,6 +445,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
       {report?.quarterlyExpiration && <div className="card text-sm text-amber-300">Quarterly expiration session: opening settlement and closing auction flows may distort volume. Volume alone is not direction; require a price trigger and fresh quotes.</div>}
       <DailyBattlePlan report={report} side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>
       <GRMarketContext auto={auto}/>
+      <section className="card space-y-3"><h2 className="font-bold">GEX · Untouched strike targets</h2><p className="text-xs text-gray-400">Experimental 0DTE gross gamma proxy from Tradier OI and Greeks, not signed dealer exposure. A touched strike is excluded only from the target filter. Confirmation requires 2:1 imbalance, opening-range break, 1.2× volume and verified data. Underlying levels, not option premiums.</p>{live&&!expired&&report?.session==='REGULAR' ? <div className="grid gap-3 lg:grid-cols-2">{(report?.rows??[]).filter(r=>rowFresh(r)&&r.gex).map(r=><GexCallout key={r.symbol} symbol={r.symbol} g={r.gex!}/>)}{!report?.rows.some(r=>rowFresh(r)&&r.gex)&&<p className="text-xs text-amber-300">No fresh GEX snapshot for the core ETF universe.</p>}</div>:<p className="text-xs text-gray-400">Waiting for fresh regular-session data; no overnight 0DTE signal.</p>}</section>
       <GRStrategyPanel report={report} side={side} budget={budgetN} mode={expiryMode} nowMs={now} expired={expired} power={power}/>
       <OptionDiscovery side={side} budget={budgetN} mode={expiryMode} nowMs={now} auto={auto}/>
       {live && !expired && report?.rows.some(r=>r.optionsOpen) && <div className="card space-y-2"><h2 className="font-semibold">Before the move · affordable {side} watchlist</h2><p className="text-xs text-gray-400">Watch only, not an entry signal. Quotes must remain fresh; wait for a confirmed underlying setup.</p>{watch.length === 0 && <p className="text-xs text-amber-300">No fresh qualified entry contract in the sampled signal symbols.</p>}{watch.map(({symbol,c,spot}) => <div key={c.symbol} className="border-t border-tv-border pt-2"><div className="flex flex-wrap justify-between gap-2 text-xs font-mono"><span>{symbol} {money(c.strike)} {c.type} · {c.expiration} · {expiryLabel(today, c.expiration)}</span><span>{money(c.bid!)} / {money(c.ask!)} · {money(c.ask! * 100)} cost · Δ {c.delta?.toFixed(2)} · Vol {c.volume} · Spread {((c.ask! - c.bid!) / c.ask! * 100).toFixed(1)}%</span></div><ResearchPanel c={c} spot={spot}/></div>)}</div>}
