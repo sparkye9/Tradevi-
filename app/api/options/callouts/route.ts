@@ -1,3 +1,4 @@
+import { scanSmartFlow, type FlowRead } from '@/lib/smartFlow';
 import { gexRead, type GexRead } from '@/lib/gexCallouts';
 import { scanGR, type GRReport } from '@/lib/grStrategy';
 import { gammaConcentration, timeMatchedVolume, type GammaResearch, type TimeMatchedVolume } from '@/lib/intradayOptionResearch';
@@ -58,6 +59,7 @@ export interface ScanRow {
   timeMatchedVolume?: TimeMatchedVolume | null;
   watchContracts?: { call: TradierContract[]; put: TradierContract[] };
   gr?: GRReport;
+  smartFlow?: FlowRead;
 }
 
 export interface ScanReport {
@@ -212,6 +214,7 @@ async function scan(now: Date): Promise<ScanReport> {
         }
         row.fresh = quoteAge >= -5 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
         row.tape = tapeActivity(bars);
+        row.smartFlow = row.fresh ? scanSmartFlow(bars, now, Math.min(maxBarAge,90)) : {status:'UNAVAILABLE',reason:'Stale underlying data',signal:null};
         const hrows=historical?await historical:[];
         const contextBars=regular?fetched.filter(b=>b.time+60<=nowSec&&etWallClock(new Date(b.time*1000)).ymd===date&&etWallClock(new Date(b.time*1000)).minutes>=240&&etWallClock(new Date(b.time*1000)).minutes<closeMin):bars;
         row.gr = scanGR(contextBars, now, priorSessionLevels(hrows,date));
@@ -231,8 +234,9 @@ async function scan(now: Date): Promise<ScanReport> {
 
         const activeSides = row.optionsOpen && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => canOpenPlan(t, row.price, new Date())).map((t) => t.side)) : new Set<string>();
         const grWatch = row.optionsOpen && row.fresh && row.gr.signals.some(s => s.stage === "READY" || s.stage === "CONFIRMED");
-        if (prefetch || activeSides.size || grWatch) {
-          const chain = (prefetch ? await prefetch : null) ?? (activeSides.size || grWatch ? await fetchOptions() : null);
+        const flowWatch = row.optionsOpen && row.fresh && row.smartFlow?.status === 'WATCH';
+        if (prefetch || activeSides.size || grWatch || flowWatch) {
+          const chain = (prefetch ? await prefetch : null) ?? (activeSides.size || grWatch || flowWatch ? await fetchOptions() : null);
           const checkedAt = new Date();
           const quoteAgeNow = row.quoteTime ? (checkedAt.getTime() - Date.parse(row.quoteTime)) / 1000 : Infinity;
           const barAgeNow = checkedAt.getTime() / 1000 - (last.time + 60);
@@ -253,7 +257,7 @@ async function scan(now: Date): Promise<ScanReport> {
                 call: pickContracts(chain.contracts, 'call', date, minutesLeft, fresh),
                 put: pickContracts(chain.contracts, 'put', date, minutesLeft, fresh),
               };
-              if (CORE_PREP.has(symbol) || grWatch) row.watchContracts = watch;
+              if (CORE_PREP.has(symbol) || grWatch || flowWatch) row.watchContracts = watch;
               for (const side of ['call', 'put'] as const) {
                 if (activeSides.has(side) && row.trades.concat(row.powerTrades).some(t => t.side === side && canOpenPlan(t, row.price, checkedAt))) row.contracts[side] = watch[side];
               }

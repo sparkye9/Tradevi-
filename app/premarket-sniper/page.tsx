@@ -5,6 +5,7 @@ import Link from 'next/link';
 import MarketWatch from '@/components/options/MarketWatch';
 import { TapeMetrics } from '@/components/options/ActivityMetrics';
 import type { TapeActivity } from '@/lib/activity';
+import type { FlowRead } from '@/lib/smartFlow';
 
 type Callout = {
   id:string; symbol:string; kind:'QUICK_SCALP'|'HOLD_INTO_OPEN'; direction:'LONG'|'SHORT';
@@ -15,7 +16,7 @@ type Callout = {
 type Report = {
   schema:string;asOf:string;mode:string;feed:string;session:string;
   callouts:Callout[];watchlist:{symbol:string;name:string}[];
-  errors?:{symbol:string;error:string}[];notes:string[];market?:{symbol:string;name:string;price:number|null;quoteTime:string|null;fresh:boolean;status:string;reason:string}[];
+  errors?:{symbol:string;error:string}[];notes:string[];market?:{symbol:string;name:string;price:number|null;quoteTime:string|null;fresh:boolean;status:string;reason:string;smartFlow?:FlowRead}[];
 };
 type Filter='ALL'|'QUICK_SCALP'|'HOLD_INTO_OPEN';
 const money=(n:number)=>Number.isFinite(n)?'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
@@ -70,6 +71,14 @@ export default function PremarketSniperPage(){
   },[]);
   useEffect(()=>{void load();},[load]);
   useEffect(()=>{if(!auto)return;const timer=setInterval(()=>void load(),15000);return()=>clearInterval(timer);},[auto,load]);
+  const [now,setNow]=useState(Date.now());
+  useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),5000);return()=>clearInterval(t);},[]);
+  const flow=(report?.market??[]).flatMap(m=>{
+    const f=m.smartFlow?.signal;
+    if(!f||!m.fresh||m.price==null||!m.quoteTime||!report||report.session==='CLOSED'||now-Date.parse(m.quoteTime)>90000||now-Date.parse(f.observedAt)>90000||now<Date.parse(f.observedAt))return [];
+    const d=f.side==='call'?1:-1;
+    return d*(m.price-f.stop)>0&&d*(m.price-f.entry)<=Math.abs(f.entry-f.stop)*.75?[{m,f}]:[];
+  });
   const visible=(report?.callouts||[]).filter(c=>filter==='ALL'||c.kind===filter);
   return <section className="space-y-5 max-w-6xl">
     <header className="space-y-2">
@@ -111,6 +120,15 @@ export default function PremarketSniperPage(){
     {report?.session==='CLOSED'&&<div className="rounded-xl border border-tv-border p-4 text-gray-400">Market closed (weekend, exchange holiday or the 8–9 PM pause). Callouts resume with the next session. No previous-session callouts are shown as active.</div>}
     {report&&!visible.length&&report.session!=='CLOSED'&&<div className="rounded-xl border border-tv-border p-5 space-y-2"><h2 className="font-semibold">No qualifying observations right now</h2><p className="text-sm text-gray-400">No qualifying fresh setup or the data provider lacks timely session quotes/bars. See each ticker's feed and setup status below. This is an intentional no-trade state — no synthetic prices or invented opportunities.</p></div>}
     <div className="grid gap-4 lg:grid-cols-2">{visible.map(c=><CalloutCard key={c.id} c={c} budget={budget} riskPct={riskPct}/>)}</div>
+    <section className="rounded-xl border border-tv-border p-4 space-y-3">
+      <h2 className="font-semibold">Smart Flow · early watch</h2><p className="text-xs text-gray-400">Experimental volume/price-response proxy. Underlying levels only; wait for a retest and verify liquidity. GEX and options eligibility are not assumed outside their supported sessions.</p>
+      {!flow.length&&<p className="text-sm text-gray-400">WAIT · no fresh qualifying flow setup.</p>}
+      {flow.map(({m,f})=><div key={m.symbol} className="border-t border-tv-border pt-3 space-y-2">
+        <b>{m.symbol} · {f.side==='call'?'LONG':'SHORT'} · {f.kind==='AGG'?'Continuation':'Possible reversal'}</b><span className="text-xs text-amber-300 ml-2">WATCH</span>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">{[['Entry',f.entry],['Stop',f.stop],['T1',f.target1],['T2',f.target2]].map(([k,v])=><div key={String(k)}><p className="text-xs text-gray-400">{k}</p><b>{money(Number(v))}</b></div>)}</div>
+        <p className="text-xs text-gray-400">{f.volumeX.toFixed(1)}× local median volume · {f.riskReward.toFixed(1)}R to T1 · {et(f.observedAt)} ET</p>
+      </div>)}
+    </section>
     <MarketWatch />
     <details className="rounded-xl border border-tv-border p-3"><summary className="cursor-pointer text-sm font-semibold">Market scan diagnostics</summary><div className="mt-3">
     {report?.market&&<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{report.market.map(m=><div key={m.symbol} className="rounded-xl border border-tv-border p-3"><div className="flex justify-between"><b>{m.symbol}</b><span>{m.status}</span></div><p>{m.price===null?'No quote':money(m.price)} · {m.fresh?'Recent trade':'Unavailable / stale'}</p><p className="text-xs text-gray-400">{m.reason}</p></div>)}</div>}
