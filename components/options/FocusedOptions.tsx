@@ -369,6 +369,18 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
     const c = contractForBudget(filtered(r, true), budgetN, today);
     return c ? [{ symbol: r.symbol, c, spot:r.price }] : [];
   });
+  const flowRows = (live && !expired ? report?.rows ?? [] : []).flatMap(r => {
+    const f=r.smartFlow?.signal;
+    if (!f || f.side!==side || !rowFresh(r) || r.price==null || now-Date.parse(f.observedAt)>90000 || now<Date.parse(f.observedAt)) return [];
+    if (power && (report?.session!=='REGULAR' || etMinuteNow()<878 || etMinuteNow()>=920)) return [];
+    const d=side==='call'?1:-1, risk=Math.abs(f.entry-f.stop);
+    if (d*(r.price-f.stop)<=0 || d*(r.price-f.entry)>risk*.75) return [];
+    const conflict=r.gex?.status==='CONFIRMED' && r.gex.side!==side;
+    const aligned=r.gex?.status==='CONFIRMED' && r.gex.side===side;
+    const structure=r.gr?.signals.some(g=>g.side===side && (g.stage==='READY'||g.stage==='CONFIRMED'));
+    const c=!conflict && r.optionsOpen?contractForBudget(filtered(r,true),budgetN,today):null;
+    return [{r,f,c,conflict,aligned,structure}];
+  });
   const waiting = (report?.rows ?? []).filter((r) => !pick(r).some((t) => t.side === side && t.active));
 
   return (
@@ -447,6 +459,18 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         <p className="text-xs text-gray-400">Power Hour entries start at 2:38 PM ET. Until then this panel shows the regular session&apos;s plans.</p>
       )}
 
+      <section className="card space-y-2">
+        <h2 className="font-bold">Smart Flow · early watch</h2>
+        <p className="text-xs text-gray-400">Experimental closed-bar volume and price-response proxy; not verified large orders or confirmed entries. Wait for a retest; no automatic orders.</p>
+        {!flowRows.length && <p className="text-sm text-gray-400">WAIT · no fresh qualifying flow setup.</p>}
+        {flowRows.map(({r,f,c,conflict,aligned,structure})=><article key={r.symbol} className="border-t border-tv-border pt-3 space-y-2">
+          <div className="flex flex-wrap justify-between gap-2"><b>{r.symbol} · {side.toUpperCase()} · {f.kind==='AGG'?'Continuation':'Possible reversal'}</b><span className="text-xs text-amber-300">{conflict?'WAIT · GEX conflict':'WATCH · retest required'}</span></div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">{[['Entry',f.entry],['Stop',f.stop],['T1',f.target1],['T2',f.target2]].map(([k,v])=><div key={String(k)}><p className="text-xs text-gray-400">{k}</p><b>{money(Number(v))}</b></div>)}</div>
+          <p className="text-xs text-gray-400">{f.volumeX.toFixed(1)}× local median volume · {f.riskReward.toFixed(1)}R to T1 · {et(f.observedAt)} ET · {aligned?'GEX aligned':conflict?'GEX opposite':'GEX unconfirmed/unavailable'} · {structure?'Structure aligned':'Structure not confirmed'}</p>
+          {aligned && r.gex?.target!=null && <p className="text-xs text-gray-300">GEX research level: {money(r.gex.target)} (not a guaranteed target).</p>}
+          {c ? <p className="text-xs">Budget watch: {money(c.strike)} {c.type} · {c.expiration} · ask {money(c.ask!)} · not an entry recommendation</p>:<p className="text-xs text-gray-400">No qualified contract displayed; check session, budget, spread and GEX conflict.</p>}
+        </article>)}
+      </section>
       <h2 className="text-lg font-bold">Trade callouts · entry, stop &amp; exits</h2>
       {live && !expired && active.length === 0 && (
         <div className="card">
