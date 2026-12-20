@@ -1,3 +1,4 @@
+import { scanSmartFlowV4, type V4Read } from '@/lib/smartFlowV4';
 import { scanSmartFlow, type FlowRead } from '@/lib/smartFlow';
 import { gexRead, type GexRead } from '@/lib/gexCallouts';
 import { scanGR, type GRReport } from '@/lib/grStrategy';
@@ -60,6 +61,7 @@ export interface ScanRow {
   watchContracts?: { call: TradierContract[]; put: TradierContract[] };
   gr?: GRReport;
   smartFlow?: FlowRead;
+  smartFlowV4?: V4Read;
 }
 
 export interface ScanReport {
@@ -214,6 +216,8 @@ async function scan(now: Date): Promise<ScanReport> {
         }
         row.fresh = quoteAge >= -5 && quoteAge <= maxQuoteAge && lastBarAge <= maxBarAge;
         row.tape = tapeActivity(bars);
+        // Research only: do not change existing chain eligibility or callouts.
+        if (row.fresh) row.smartFlowV4 = scanSmartFlowV4(bars, now, Math.min(maxBarAge,90));
         row.smartFlow = row.fresh ? scanSmartFlow(bars, now, Math.min(maxBarAge,90)) : {status:'UNAVAILABLE',reason:'Stale underlying data',signal:null};
         const hrows=historical?await historical:[];
         const contextBars=regular?fetched.filter(b=>b.time+60<=nowSec&&etWallClock(new Date(b.time*1000)).ymd===date&&etWallClock(new Date(b.time*1000)).minutes>=240&&etWallClock(new Date(b.time*1000)).minutes<closeMin):bars;
