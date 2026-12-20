@@ -12,7 +12,7 @@ import ChainViewer from '@/components/options/ChainViewer';
 import { ActivityMetrics, TapeMetrics } from '@/components/options/ActivityMetrics';
 import { optionResearch } from '@/lib/intradayOptionResearch';
 import type { TradierContract } from '@/lib/tradier';
-import { etWallClock } from '@/lib/marketData/session';
+import { etWallClock, regularCloseMinutes } from '@/lib/marketData/session';
 import type { PlannedTrade, TradeStatus } from '@/lib/tradePlan';
 import type { ScanReport, ScanRow } from '@/app/api/options/callouts/route';
 import { cheapestCost, contractForBudget, canOpenPlan, expiryCandidates, expiryLabel, type ExpiryMode } from '@/lib/optionPicks';
@@ -369,6 +369,8 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
     const c = contractForBudget(filtered(r, true), budgetN, today);
     return c ? [{ symbol: r.symbol, c, spot:r.price }] : [];
   });
+  const flowExitMinute=power?920:report?.session==='REGULAR'?regularCloseMinutes(today)-10:565;
+  const flowExitBy=String(Math.floor(flowExitMinute/60)).padStart(2,'0')+':'+String(flowExitMinute%60).padStart(2,'0')+' ET';
   const flowRows = (live && !expired ? report?.rows ?? [] : []).flatMap(r => {
     const f=r.smartFlow?.signal;
     if (!f || f.side!==side || !rowFresh(r) || r.price==null || now-Date.parse(f.observedAt)>90000 || now<Date.parse(f.observedAt)) return [];
@@ -469,6 +471,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
           <p className="text-xs text-gray-400">{f.volumeX.toFixed(1)}× local median volume · {f.riskReward.toFixed(1)}R to T1 · {et(f.observedAt)} ET · {aligned?'GEX aligned':conflict?'GEX opposite':'GEX unconfirmed/unavailable'} · {structure?'Structure aligned':'Structure not confirmed'}</p>
           {aligned && r.gex?.target!=null && <p className="text-xs text-gray-300">GEX research level: {money(r.gex.target)} (not a guaranteed target).</p>}
           {c ? <p className="text-xs">Budget watch: {money(c.strike)} {c.type} · {c.expiration} · ask {money(c.ask!)} · not an entry recommendation</p>:<p className="text-xs text-gray-400">No qualified contract displayed; check session, budget, spread and GEX conflict.</p>}
+          {c && <details><summary className="text-xs cursor-pointer text-sky-300 min-h-[44px] flex items-center">Estimated option premium targets</summary><OptionExitTargets key={c.symbol+f.observedAt} c={c} spot={r.price} levels={{entry:f.entry,stop:f.stop,target1:f.target1,target2:f.target2,exitBy:flowExitBy}} nowMs={now} confirmed={false}/></details>}
         </article>)}
       </section>
       <h2 className="text-lg font-bold">Trade callouts · entry, stop &amp; exits</h2>
