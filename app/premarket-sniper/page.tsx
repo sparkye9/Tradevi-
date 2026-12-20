@@ -5,6 +5,8 @@ import Link from 'next/link';
 import MarketWatch from '@/components/options/MarketWatch';
 import { TapeMetrics } from '@/components/options/ActivityMetrics';
 import type { TapeActivity } from '@/lib/activity';
+import SmartFlowV4Panel from '@/components/options/SmartFlowV4Panel';
+import type { V4Read } from '@/lib/smartFlowV4';
 import type { FlowRead } from '@/lib/smartFlow';
 
 type Callout = {
@@ -16,7 +18,7 @@ type Callout = {
 type Report = {
   schema:string;asOf:string;mode:string;feed:string;session:string;
   callouts:Callout[];watchlist:{symbol:string;name:string}[];
-  errors?:{symbol:string;error:string}[];notes:string[];market?:{symbol:string;name:string;price:number|null;quoteTime:string|null;fresh:boolean;status:string;reason:string;smartFlow?:FlowRead}[];
+  errors?:{symbol:string;error:string}[];notes:string[];market?:{symbol:string;name:string;price:number|null;quoteTime:string|null;fresh:boolean;status:string;reason:string;smartFlow?:FlowRead;smartFlowV4?:V4Read}[];
 };
 type Filter='ALL'|'QUICK_SCALP'|'HOLD_INTO_OPEN';
 const money=(n:number)=>Number.isFinite(n)?'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
@@ -129,6 +131,7 @@ export default function PremarketSniperPage(){
         <p className="text-xs text-gray-400">{f.volumeX.toFixed(1)}× local median volume · {f.riskReward.toFixed(1)}R to T1 · {et(f.observedAt)} ET</p>
       </div>)}
     </section>
+    <SmartFlowV4Panel rows={(report?.market??[]).map(m=>({...m,fresh:m.fresh&&!!m.quoteTime&&now>=Date.parse(m.quoteTime)&&now-Date.parse(m.quoteTime)<=90000}))} now={now} enabled={!!report&&report.session!=='CLOSED'}/>
     <MarketWatch />
     <details className="rounded-xl border border-tv-border p-3"><summary className="cursor-pointer text-sm font-semibold">Market scan diagnostics</summary><div className="mt-3">
     {report?.market&&<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{report.market.map(m=><div key={m.symbol} className="rounded-xl border border-tv-border p-3"><div className="flex justify-between"><b>{m.symbol}</b><span>{m.status}</span></div><p>{m.price===null?'No quote':money(m.price)} · {m.fresh?'Recent trade':'Unavailable / stale'}</p><p className="text-xs text-gray-400">{m.reason}</p></div>)}</div>}

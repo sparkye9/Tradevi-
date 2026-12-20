@@ -1,3 +1,4 @@
+import { scanSmartFlowV4 } from '@/lib/smartFlowV4';
 import { scanSmartFlow } from '@/lib/smartFlow';
 import { tapeActivity, type TapeActivity } from '@/lib/activity';
 import { NextResponse } from 'next/server';
@@ -143,7 +144,7 @@ export async function GET(request: Request) {
    if(!observed.length || now.getTime()/1000-(observed[observed.length-1].time+60)>180) return wait('No recent completed session bars from Tradier; overnight coverage not verified');
    const callouts=generate(item.symbol,candles,now).map(c=>({...c,observedPrice:q!.price!,observedAt:q!.quoteTime!,status:(c.status==='INVALIDATED'||(c.direction==='LONG'?q!.price!<=c.stop:q!.price!>=c.stop)?'INVALIDATED':'PREPARE') as Status}));
    const smartFlow=scanSmartFlow(observed,now,90);
-   return {...base,smartFlow,status:callouts.length?'PREPARE':'WAIT',reason:callouts.length?'Fresh quote and setup aligned; confirm spread and trigger manually': 'No qualified fresh setup or entry window ended',callouts};
+   return {...base,smartFlow,smartFlowV4:scanSmartFlowV4(observed,now,90),status:callouts.length?'PREPARE':'WAIT',reason:callouts.length?'Fresh quote and setup aligned; confirm spread and trigger manually': 'No qualified fresh setup or entry window ended',callouts};
   }catch(e){return wait(e instanceof Error?e.message:'Timesales unavailable');}
  }));
  return NextResponse.json({schema:'tradev.premarket.callouts.v1',asOf:now.toISOString(),mode:'MANUAL_CALLOUTS',feed:'Tradier production quotes and 1-minute bars for the current session (overnight, pre-market, regular or after-hours); overnight coverage not guaranteed; freshness gated',session:session.kind,watchlist:WATCH,market:results.map(({callouts,...row})=>row),callouts:results.flatMap(r=>r.callouts).sort((a,b)=>b.score-a.score),notes:['Manual callouts only; no orders or fills.']},{headers:{'Cache-Control':'no-store'}});

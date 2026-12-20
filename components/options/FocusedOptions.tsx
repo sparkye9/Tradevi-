@@ -8,6 +8,7 @@ import GexCallout from '@/components/options/GexCallout';
 import GRStrategyPanel from '@/components/options/GRStrategyPanel';
 import MarketWatch from '@/components/options/MarketWatch';
 import OptionDiscovery from '@/components/options/OptionDiscovery';
+import SmartFlowV4Panel from '@/components/options/SmartFlowV4Panel';
 import ChainViewer from '@/components/options/ChainViewer';
 import { ActivityMetrics, TapeMetrics } from '@/components/options/ActivityMetrics';
 import { optionResearch } from '@/lib/intradayOptionResearch';
@@ -474,6 +475,7 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
           {c && <details><summary className="text-xs cursor-pointer text-sky-300 min-h-[44px] flex items-center">Estimated option premium targets</summary><OptionExitTargets key={c.symbol+f.observedAt} c={c} spot={r.price} levels={{entry:f.entry,stop:f.stop,target1:f.target1,target2:f.target2,exitBy:flowExitBy}} nowMs={now} confirmed={false}/></details>}
         </article>)}
       </section>
+      <SmartFlowV4Panel rows={(report?.rows??[]).map(r=>({...r,fresh:rowFresh(r)}))} now={now} enabled={!!live&&!expired&&(!power||(report?.session==='REGULAR'&&etMinuteNow()>=878&&etMinuteNow()<920))} side={side}/>
       <h2 className="text-lg font-bold">Trade callouts · entry, stop &amp; exits</h2>
       {live && !expired && active.length === 0 && (
         <div className="card">

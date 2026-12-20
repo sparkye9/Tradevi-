@@ -1,0 +1,153 @@
+//@version=6
+strategy("TradeVi Smart Flow v4 · Strategy", overlay=true, pyramiding=0, initial_capital=100000, default_qty_type=strategy.fixed, default_qty_value=1, commission_type=strategy.commission.percent, commission_value=0.05, slippage=2, backtest_fill_limits_assumption=1, process_orders_on_close=false, calc_on_order_fills=false, calc_on_every_tick=false, margin_long=100, margin_short=100)
+// Original OHLCV research. Standard time-based candles only. No real order-flow/GEX feed.
+int look = input.int(12, "Liquidity lookback", minval=5, maxval=100)
+int life = input.int(6, "Setup expires (bars)", minval=2, maxval=30)
+int hold = input.int(20, "Maximum hold (bars)", minval=2)
+float chase = input.float(0.55, "Maximum extension (ATR)", minval=0.1, step=0.05)
+float reward = input.float(2.0, "Target R", minval=1.0, step=0.25)
+bool showLevels = input.bool(true, "Show auto floor / ceiling")
+bool showPrep = input.bool(true, "Show PREPARE warnings")
+bool useHTF = input.bool(true, "Use confirmed higher-timeframe structure")
+int start = input.time(timestamp("01 Jan 2020 00:00 +0000"), "Start date")
+int finish = input.time(timestamp("01 Jan 2099 00:00 +0000"), "End date")
+float tick = syminfo.mintick
+float tr = ta.tr(true)
+float atr = ta.sma(tr[1], 14)
+float floor = ta.lowest(low[1], look)
+float ceiling = ta.highest(high[1], look)
+float boxHi = ta.highest(high, 5)
+float boxLo = ta.lowest(low, 5)
+float boxWidth = boxHi - boxLo
+float volBase = ta.median(volume[1], 20)
+float vol75 = ta.percentile_nearest_rank(volume[1], 20, 75)
+bool hasVol = not na(volume) and volume > 0 and volBase > 0
+float vx = hasVol ? volume / volBase : na
+float adaptive = hasVol ? math.max(0.95, vol75 / volBase * 0.8) : na
+bool volOK = not hasVol or vx >= adaptive
+float momentum = close - close[3]
+float pressure = ta.sma((close - open) / math.max(high - low, tick), 3)
+int secs = timeframe.in_seconds()
+string htf = secs < 300 ? "5" : secs < 900 ? "15" : secs < 3600 ? "60" : secs < 14400 ? "240" : secs < 86400 ? "1D" : secs < 604800 ? "1W" : secs < 2592000 ? "1M" : "12M"
+bool higher = not na(secs) and timeframe.in_seconds(htf) > secs
+[hc, hh, hl] = request.security(syminfo.tickerid, htf, [close[1], ta.highest(high[2], 3), ta.lowest(low[2], 3)], lookahead=barmerge.lookahead_on)
+int bias = useHTF and higher and not na(hh) and not na(hl) ? (hc > (hh + hl) / 2 ? 1 : hc < (hh + hl) / 2 ? -1 : 0) : 0
+bool ready = chart.is_standard and not na(atr) and atr >= tick and not na(floor) and not na(pressure) and not na(momentum)
+bool inWindow = time >= start and time_close <= finish
+bool bullSweep = ready and low < floor and close > floor and close > open and (close-low)/math.max(high-low,tick) >= 0.6
+bool bearSweep = ready and high > ceiling and close < ceiling and close < open and (high-close)/math.max(high-low,tick) >= 0.6
+bool squeeze = ready and boxWidth <= 2.5 * atr and boxWidth >= 2*tick
+bool bullBox = squeeze and close >= boxLo + 0.6*boxWidth and momentum > 0 and pressure > 0 and bias >= 0
+bool bearBox = squeeze and close <= boxHi - 0.6*boxWidth and momentum < 0 and pressure < 0 and bias <= 0
+int candidate = (bullSweep or bullBox) and not (bearSweep or bearBox) ? 1 : (bearSweep or bearBox) and not (bullSweep or bullBox) ? -1 : 0
+var int pending = 0
+var int born = na
+var bool sweep = false
+var float trigger = na
+var float invalid = na
+var int active = 0
+var int entered = na
+var float entry = na
+var float stop = na
+var float target = na
+var string state = "WAIT"
+bool prepLong = false
+bool prepShort = false
+bool buy = false
+bool sell = false
+bool exitLong = false
+bool exitShort = false
+if barstate.isconfirmed
+    if active != 0 and bar_index > entered
+        bool stopHit = active == 1 ? low <= stop : high >= stop
+        bool targetHit = active == 1 ? high >= target : low <= target
+        if stopHit or targetHit or bar_index-entered >= hold or not inWindow
+            exitLong := active == 1
+            exitShort := active == -1
+            state := stopHit ? "EXIT · stop" : targetHit ? "EXIT · target" : "EXIT · time"
+            active := 0
+    if active == 0 and not exitLong and not exitShort
+        state := not ready ? "WARM UP / standard candles" : not inWindow ? "Outside test dates" : "WAIT · no setup"
+        if pending != 0
+            float extension = pending*(close-trigger)
+            float risk = pending*(close-invalid)
+            bool invalidated = (pending == 1 ? low <= invalid : high >= invalid)
+            bool expires = bar_index-born > life
+            bool crossed = extension >= 0
+            bool overextended = extension > chase*atr or risk > 3*atr
+            bool directionOK = pending*momentum > 0 and pending*pressure > 0
+            bool trendOK = bias*pending >= 0 or (sweep and hasVol and volOK and math.abs(momentum) >= 0.5*atr)
+            if not ready or not inWindow or invalidated or expires or (crossed and overextended)
+                state := invalidated ? "WAIT · invalidated" : expires ? "WAIT · expired" : "WAIT · no chase"
+                pending := 0
+            else if bar_index > born and crossed and risk >= 2*tick and directionOK and trendOK and volOK
+                active := pending
+                entered := bar_index
+                entry := close
+                stop := invalid
+                target := math.round_to_mintick(entry + active*reward*risk)
+                buy := active == 1
+                sell := active == -1
+                state := buy ? "BUY · triggered" : "SELL · triggered"
+                pending := 0
+            else
+                state := pending == 1 ? "PREPARE LONG" : "PREPARE SHORT"
+                if crossed
+                    state := state + " · filters"
+        else if ready and inWindow and candidate != 0
+            bool isSweep = candidate == 1 ? bullSweep : bearSweep
+            float t = candidate == 1 ? (isSweep ? high : boxHi)+tick : (isSweep ? low : boxLo)-tick
+            float s = candidate == 1 ? (isSweep ? low : boxLo)-tick : (isSweep ? high : boxHi)+tick
+            if candidate*(t-s) <= 3*atr
+                pending := candidate
+                born := bar_index
+                sweep := isSweep
+                trigger := math.round_to_mintick(t)
+                invalid := math.round_to_mintick(s)
+                prepLong := pending == 1
+                prepShort := pending == -1
+                state := prepLong ? "PREPARE LONG" : "PREPARE SHORT"
+    else if active != 0 and not buy and not sell
+        state := active == 1 ? "LONG · manage" : "SHORT · manage"
+plot(showLevels and ready ? floor : na, "Auto floor", color=color.new(color.teal, 50), style=plot.style_linebr)
+plot(showLevels and ready ? ceiling : na, "Auto ceiling", color=color.new(color.red, 50), style=plot.style_linebr)
+plot(pending != 0 ? trigger : active != 0 ? entry : na, "Trigger / signal close", color=color.aqua, linewidth=2, style=plot.style_linebr)
+plot(pending != 0 ? invalid : active != 0 ? stop : na, "Invalidation / stop", color=color.red, linewidth=2, style=plot.style_linebr)
+plot(active != 0 ? target : na, "Target", color=color.lime, linewidth=2, style=plot.style_linebr)
+plotshape(showPrep and prepLong, "Prepare long", shape.labelup, location.belowbar, color=color.new(color.teal, 15), text="PREP LONG", textcolor=color.white, size=size.tiny)
+plotshape(showPrep and prepShort, "Prepare short", shape.labeldown, location.abovebar, color=color.new(color.orange, 15), text="PREP SHORT", textcolor=color.white, size=size.tiny)
+plotshape(buy, "Buy signal", shape.labelup, location.belowbar, color=color.green, text="BUY", textcolor=color.white, size=size.small)
+plotshape(sell, "Sell signal", shape.labeldown, location.abovebar, color=color.red, text="SELL", textcolor=color.white, size=size.small)
+plotshape(exitLong, "Exit long plan", shape.labeldown, location.abovebar, color=color.gray, text="EXIT", textcolor=color.white, size=size.tiny)
+plotshape(exitShort, "Exit short plan", shape.labelup, location.belowbar, color=color.gray, text="EXIT", textcolor=color.white, size=size.tiny)
+fmt(float x) => na(x) ? "—" : str.tostring(x, format.mintick)
+var table panel = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 10))
+if barstate.islast
+    table.cell(panel, 0, 0, "SMART FLOW v4", text_color=color.white)
+    table.cell(panel, 1, 0, state, text_color=pending != 0 ? color.yellow : active == 1 ? color.lime : active == -1 ? color.red : color.silver)
+    table.cell(panel, 0, 1, "Trigger / entry", text_color=color.white)
+    table.cell(panel, 1, 1, fmt(pending != 0 ? trigger : active != 0 ? entry : na), text_color=color.aqua)
+    table.cell(panel, 0, 2, "Stop / target", text_color=color.white)
+    table.cell(panel, 1, 2, fmt(pending != 0 ? invalid : active != 0 ? stop : na) + " / " + fmt(active != 0 ? target : na), text_color=color.white)
+    table.cell(panel, 0, 3, "Floor / ceiling", text_color=color.white)
+    table.cell(panel, 1, 3, fmt(floor) + " / " + fmt(ceiling), text_color=color.white)
+    table.cell(panel, 0, 4, "Structure", text_color=color.white)
+    table.cell(panel, 1, 4, (useHTF and higher ? htf : "HTF off") + " · " + (bias == 1 ? "BULL" : bias == -1 ? "BEAR" : "NEUTRAL"), text_color=color.silver)
+    table.cell(panel, 0, 5, "Volume", text_color=color.white)
+    table.cell(panel, 1, 5, hasVol ? str.tostring(vx, "#.##") + "x / " + str.tostring(adaptive, "#.##") + "x" : "Price-only fallback", text_color=color.silver)
+    table.cell(panel, 0, 6, "Setup", text_color=color.white)
+    table.cell(panel, 1, 6, pending != 0 ? (sweep ? "Liquidity reclaim" : "Compression") + " · " + str.tostring(life-(bar_index-born)) + " bars" : "Closed-bar signals", text_color=color.silver)
+if prepLong or prepShort or buy or sell or exitLong or exitShort
+    alert("TradeVi v4 | " + syminfo.tickerid + " | " + state + " | trigger " + fmt(trigger) + " | stop " + fmt(buy or sell or exitLong or exitShort ? stop : invalid) + " | target " + fmt(buy or sell or exitLong or exitShort ? target : na), alert.freq_once_per_bar_close)
+// Signal labels refer to the plan; broker emulator markers show actual simulated fills.
+// Fixed stop and target are anchored to the signal close; gaps can worsen realized R.
+if buy and strategy.position_size == 0
+    strategy.entry("L", strategy.long)
+    strategy.exit("L bracket", "L", stop=stop, limit=target)
+if sell and strategy.position_size == 0
+    strategy.entry("S", strategy.short)
+    strategy.exit("S bracket", "S", stop=stop, limit=target)
+if (exitLong and strategy.position_size > 0) or (exitShort and strategy.position_size < 0) or not inWindow
+    strategy.close_all(comment="Plan exit / time")
+bool brokerExit = ta.change(strategy.closedtrades) > 0
+plotshape(brokerExit, "Simulated fill exit", shape.xcross, location.abovebar, color=color.yellow, size=size.tiny)
