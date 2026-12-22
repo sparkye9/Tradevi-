@@ -1,11 +1,11 @@
 'use client';
 import MarketWatch from '@/components/options/MarketWatch';
-import FocusedOptions from '@/components/options/FocusedOptions';
+import PowerHourDesk from '@/components/options/PowerHourDesk';
 import LearnBox from '@/components/ui/LearnBox';
 import PowerHourFutures from '@/components/futures/PowerHourFutures';
 import { friendlyDataError } from '@/lib/friendlyError';
 import ClientOnly from '@/components/ClientOnly';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import SourceTag from '@/components/ui/SourceTag';
 import DataUnavailable from '@/components/ui/DataUnavailable';
 import TradingViewButton from '@/components/ui/TradingViewButton';
@@ -503,12 +503,17 @@ function PowerHourContent() {
   );
 }
 
+function ResearchDisclosure({title,children}:{title:string;children:ReactNode}){
+  const [open,setOpen]=useState(false);
+  return <details className="card" onToggle={e=>setOpen(e.currentTarget.open)}><summary className="cursor-pointer font-semibold min-h-[44px] flex items-center">{title}</summary>{open&&children}</details>;
+}
+
 // Session state depends on the current time, so render in the browser only
 // (avoids a server/client HTML mismatch).
 export default function PowerHourPage() {
   return (
     <ClientOnly fallback={<div className="skeleton h-40 w-full max-w-6xl rounded-2xl" />}>
-      <div className="space-y-5"><div className="grid gap-5 xl:grid-cols-2"><FocusedOptions side="call" power/><FocusedOptions side="put" power/></div><MarketWatch /><section className="space-y-3"><h2 className="text-lg font-bold">Futures and tape research</h2><PowerHourContent /></section></div>
+      <div className="space-y-5"><PowerHourDesk/><ResearchDisclosure title="Market watch"><MarketWatch /></ResearchDisclosure><ResearchDisclosure title="Futures and stock tape research"><PowerHourContent /></ResearchDisclosure></div>
     </ClientOnly>
   );
 }

@@ -44,6 +44,8 @@ export interface ScanRow {
   symbol: string;
   price: number | null;
   quoteTime: string | null;
+  /** Close timestamp of the latest completed underlying minute, for display-time freshness checks. */
+  completedBarTime?: string;
   /** LIVE only: recent quote and recent completed bars. */
   fresh: boolean;
   reason: string;
@@ -207,6 +209,7 @@ async function scan(now: Date): Promise<ScanReport> {
           return row;
         }
         const last = bars[bars.length - 1];
+        row.completedBarTime = new Date((last.time + 60) * 1000).toISOString();
         const lastBarAge = nowSec - (last.time + 60);
         if (tiingo) {
           // No separate overnight quote: the latest completed trade bar is the price, stamped at its close.
