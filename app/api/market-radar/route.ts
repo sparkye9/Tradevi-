@@ -36,10 +36,10 @@ async function scan(){
   else if(seeds.size<60)seeds.set(n.symbol,{symbol:n.symbol,rvol:null,change:null,price:null,news:n,origin:'Tiingo headline'});
  }
  const token=getToken(),connected=!!token&&process.env.TRADIER_ENV!=='sandbox';
- const quotes=connected&&seeds.size?await fetchTradierQuotes([...seeds.keys()]):{quotes:[],sourceError:connected?undefined:'Production Tradier connection required'};
+ const quotes=connected&&seeds.size?await fetchTradierQuotes(Array.from(seeds.keys())):{quotes:[],sourceError:connected?undefined:'Production Tradier connection required'};
  const by=new Map(quotes.quotes.map(q=>[q.symbol,q]));
  const liveSession=['REGULAR','PREMARKET','AFTER_HOURS'].includes(session.kind);
- const candidates=[...seeds.values()].flatMap(s=>{
+ const candidates=Array.from(seeds.values()).flatMap(s=>{
   const q=by.get(s.symbol);
   // News-only symbols must pass the provider liquidity screen and be exchange listed.
   if(s.origin==='Tiingo headline'&&(!q||!q.exchange||!['N','Q','A','P','Z','V'].includes(q.exchange)||q.price==null||q.price<5||q.avgVolume==null||q.avgVolume<200000))return [];
