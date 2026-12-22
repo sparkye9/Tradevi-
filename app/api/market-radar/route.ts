@@ -1,30 +1,19 @@
 import {NextResponse} from 'next/server';
 import {fetchFinvizPublicScreener} from '@/lib/finviz-public';
 import {fetchTradierQuotes,getToken,tradierGet} from '@/lib/tradier';
-import {tiingoKey,tiingoGetJson} from '@/lib/marketData/tiingo';
+import {readRadarNews} from '@/lib/radarNewsSource';
 import {calloutSession,inCalloutSession} from '@/lib/overnightSession';
 import {etWallClock} from '@/lib/marketData/session';
-import {radarNews,radarSymbol,radarRank,radarPressure,type RadarNews,type RadarBar} from '@/lib/marketRadar';
+import {radarSymbol,radarRank,radarPressure,type RadarNews,type RadarBar} from '@/lib/marketRadar';
 import {scanSmartFlowV4} from '@/lib/smartFlowV4';
 import {rateLimit} from '@/lib/rateLimit';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=30;
-let newsCache:{at:number;rows:RadarNews[];error:string|null}|null=null;
-let newsTask:Promise<{at:number;rows:RadarNews[];error:string|null}>|null=null;
-async function readNews(now:Date,kind:string){
- const t=now.getTime();
- if(newsCache&&t-newsCache.at<900000)return newsCache;
- const key=tiingoKey();
- // Do not compete with the existing BOATS overnight request budget.
- if(!key||kind==='OVERNIGHT'||kind==='CLOSED')return {at:newsCache?.at??0,rows:newsCache?.rows.filter(n=>t-Date.parse(n.publishedAt)<=86400000)??[],error:!key?'Tiingo news not connected':'News refresh paused outside supported stock sessions; cached headlines only'};
- if(!newsTask)newsTask=tiingoGetJson('/tiingo/news?limit=100',key,t).then(r=>newsCache={at:t,rows:radarNews(r.json,t),error:r.error??(!Array.isArray(r.json)?'Unrecognized news response':null)}).finally(()=>newsTask=null);
- return newsTask;
-}
 async function scan(){
  const now=new Date(),session=calloutSession(now),clock=etWallClock(now);
- const [p1,p2,news]=await Promise.all([fetchFinvizPublicScreener([],1),fetchFinvizPublicScreener([],21),readNews(now,session.kind)]);
+ const [p1,p2,news]=await Promise.all([fetchFinvizPublicScreener([],1),fetchFinvizPublicScreener([],21),readRadarNews(now,session.kind)]);
  const seeds=new Map<string,{symbol:string;rvol:number|null;change:number|null;price:number|null;news:RadarNews|null;origin:string}>();
  for(const p of [p1,p2])for(const r of p.data){
   if(!radarSymbol(r.symbol)||r.price==null||r.price<5||r.avgVolume==null||r.avgVolume<200000||r.rvol==null||r.rvol<1.5)continue;

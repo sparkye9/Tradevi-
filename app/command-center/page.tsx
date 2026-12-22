@@ -186,6 +186,7 @@ export default function CommandCenterPage() {
         <h1 className="text-2xl font-bold text-white">TradeVi · Start here</h1>
         <p className="text-sm text-gray-500 mt-1">Discover market activity first, then choose a trading window or direction.</p>
       </div>
+      <Link href="/moonshot" className="card card-hover block border border-sky-500/40"><h2 className="font-bold text-lg">Moonshot Radar</h2><p className="text-xs text-gray-400 mt-1">Early option setups · rotating stock discovery · affordable contracts</p></Link>
       <MarketRadar />
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">{[['/premarket-sniper','Pre-Market Sniper','Early-session stock levels'],['/calls','Calls','Bullish option callouts & GEX'],['/puts','Puts','Bearish option callouts & GEX'],['/power-hour','Power Hour','2:38–3:20 PM ET setups'],['/overnight-swing','Overnight Swing','Next-session option research'],['/crash-intelligence','Crash','Market risk & downside research']].map(([href,title,desc])=><Link key={href} href={href} className="card card-hover"><h2 className="font-bold">{title}</h2><p className="text-xs text-gray-400 mt-1">{desc}</p></Link>)}</div>
       <details className="card"><summary className="cursor-pointer font-semibold min-h-[44px] flex items-center">Market watch &amp; options activity</summary><div className="space-y-3 mt-3"><MarketWatch /><ActivityResearch /></div></details>
