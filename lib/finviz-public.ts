@@ -68,13 +68,13 @@ function makeFinvizHeaders(): Record<string, string> {
 }
 
 export async function fetchFinvizPublicScreener(
-  tickers: string[]
+  tickers: string[], discoveryPage?: 1 | 21
 ): Promise<FinvizResult<FinvizQuote> & { blocked?: boolean }> {
-  if (tickers.length === 0) {
+  if (tickers.length === 0 && !discoveryPage) {
     return { data: [], source: 'Finviz', lastUpdated: new Date().toISOString() };
   }
 
-  const cacheKey = `finviz-public:${[...tickers].sort().join(',')}`;
+  const cacheKey = `finviz-public:${discoveryPage ?? [...tickers].sort().join(',')}`;
   const cached = getCached<FinvizResult<FinvizQuote>>(cacheKey);
   if (cached) return cached;
 
@@ -83,13 +83,14 @@ export async function fetchFinvizPublicScreener(
   // Use v=111 (overview) — same view the Python finvizfinance library uses
   // Columns: No, Ticker, Company, Sector, Industry, Country, MarketCap, P/E, Price, Change, Volume
   // v=152 gives more fields including SMA20/50/200, RVOL, Gap
-  const url = `https://finviz.com/screener.ashx?v=152&t=${encodeURIComponent(tickers.join(','))}&o=-change`;
+  const url = discoveryPage ? `https://finviz.com/screener.ashx?v=152&f=sh_avgvol_o200,sh_price_o5,sh_relvol_o1.5&o=-relativevolume&r=${discoveryPage}` : `https://finviz.com/screener.ashx?v=152&t=${encodeURIComponent(tickers.join(','))}&o=-change`;
 
   let html: string;
   try {
     const resp = await fetch(url, {
       headers: makeFinvizHeaders(),
       cache: 'no-store',
+      signal: AbortSignal.timeout(6000),
     });
 
     if (resp.status === 403 || resp.status === 401 || resp.status === 429) {
@@ -176,7 +177,7 @@ export async function fetchFinvizPublicScreener(
     const row = rows[i];
     if (row.length < 5) continue;
     const symbol = (iT >= 0 ? row[iT] : '').toUpperCase().trim();
-    if (!symbol || !upperTickers.includes(symbol)) continue;
+    if (!symbol || (discoveryPage ? !/^[A-Z][A-Z0-9.-]{0,7}$/.test(symbol) : !upperTickers.includes(symbol))) continue;
 
     const price = iPrice >= 0 ? parseNum(row[iPrice]) : null;
     const changePercent = iChange >= 0 ? parsePct(row[iChange]) : null;

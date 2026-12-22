@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {radarNews,radarPressure,radarRank,radarSymbol} from '../lib/marketRadar';
+const now=1700000040000;
+assert.equal(radarSymbol('NVDA'),false);
+assert.equal(radarSymbol('ABC'),true);
+assert.equal(radarSymbol('bad!'),false);
+const headline={title:'Example earnings',url:'https://example.com/news',source:'Test',publishedDate:new Date(now-60000).toISOString(),tickers:['ABC','NVDA']};
+assert.equal(radarNews([headline,headline],now).length,1);
+assert.equal(radarNews([{...headline,publishedDate:new Date(now+60000).toISOString()}],now).length,0);
+assert.equal(radarNews([{...headline,url:'javascript:alert(1)'}],now).length,0);
+const bars=Array.from({length:20},(_,i)=>({time:now/1000-60*(20-i),open:100,high:102,low:99,close:102,volume:i>=15?300:100}));
+const p=radarPressure(bars,now)!;
+assert.equal(p.pressure,1);assert.equal(p.volumeX,3);
+assert.equal(radarPressure(bars,now+120000),null);
+assert.equal(radarPressure(bars.filter((_,i)=>i!==12),now),null);
+assert.ok(radarRank(2,2,true,p)>radarRank(2,20,false,p));
+console.log('Market Radar synthetic tests passed');
