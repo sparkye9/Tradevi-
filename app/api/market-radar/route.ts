@@ -44,9 +44,10 @@ async function scan(){
   // News-only symbols must pass the provider liquidity screen and be exchange listed.
   if(s.origin==='Tiingo headline'&&(!q||!q.exchange||!['N','Q','A','P','Z','V'].includes(q.exchange)||q.price==null||q.price<5||q.avgVolume==null||q.avgVolume<200000))return [];
   if(q?.price!=null&&q.price<5)return [];
-  const age=q?.quoteTime?(Date.now()-Date.parse(q.quoteTime))/1000:Infinity;
+  const verifiedPrice=q?.price!=null&&Number.isFinite(q.price)&&q.price>0&&!!q.quoteTime;
+  const age=verifiedPrice&&q?.quoteTime?(Date.now()-Date.parse(q.quoteTime))/1000:Infinity;
   const fresh=liveSession&&age>=0&&age<=90&&!!q?.quoteTime&&inCalloutSession(Date.parse(q.quoteTime)/1000,session);
-  return [{...s,price:q?.price??s.price,change:q?.changePercent??s.change,quoteTime:q?.quoteTime??null,fresh,rank:radarRank(s.rvol,q?.changePercent??s.change,!!s.news,null)}];
+  return [{...s,price:verifiedPrice?q!.price:s.price,change:verifiedPrice?q!.changePercent:s.change,quoteTime:verifiedPrice?q!.quoteTime:null,fresh,rank:radarRank(s.rvol,verifiedPrice?q!.changePercent:s.change,!!s.news,null)}];
  }).sort((a,b)=>b.rank-a.rank);
  const pad=(n:number)=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
  const deadline=AbortSignal.timeout(10000);
@@ -76,8 +77,8 @@ let cache:{at:number;report:Report}|null=null;
 let task:Promise<Report>|null=null;
 export async function GET(request:Request){
  const limited=rateLimit(request,'market-radar',{capacity:3,perMinute:2});if(limited)return limited;
- const headers={'Cache-Control':'no-store','Vercel-CDN-Cache-Control':'max-age=60'};
- if(cache&&Date.now()-cache.at<120000)return NextResponse.json(cache.report,{headers});
+ const headers={'Cache-Control':'no-store','Vercel-CDN-Cache-Control':'max-age=30'};
+ if(cache&&Date.now()-cache.at<60000)return NextResponse.json(cache.report,{headers});
  try{
   task??=scan().then(report=>{cache={at:Date.now(),report};return report;}).finally(()=>task=null);
   return NextResponse.json(await task,{headers});
