@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import MarketWatch from '@/components/options/MarketWatch';
+import MarketRadar from '@/components/options/MarketRadar';
 import ActivityResearch from '@/components/options/ActivityResearch';
 import ClientOnly from '@/components/ClientOnly';
 import { NumberField, Stat, Notice, usd } from '@/components/ui/Form';
@@ -183,8 +184,9 @@ export default function CommandCenterPage() {
     <div className="space-y-5 max-w-7xl">
       <div>
         <h1 className="text-2xl font-bold text-white">TradeVi · Start here</h1>
-        <p className="text-sm text-gray-500 mt-1">Choose a trading window or direction. Your research, checklist and journal are below.</p>
+        <p className="text-sm text-gray-500 mt-1">Discover market activity first, then choose a trading window or direction.</p>
       </div>
+      <MarketRadar />
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">{[['/premarket-sniper','Pre-Market Sniper','Early-session stock levels'],['/calls','Calls','Bullish option callouts & GEX'],['/puts','Puts','Bearish option callouts & GEX'],['/power-hour','Power Hour','2:38–3:20 PM ET setups'],['/overnight-swing','Overnight Swing','Next-session option research'],['/crash-intelligence','Crash','Market risk & downside research']].map(([href,title,desc])=><Link key={href} href={href} className="card card-hover"><h2 className="font-bold">{title}</h2><p className="text-xs text-gray-400 mt-1">{desc}</p></Link>)}</div>
       <details className="card"><summary className="cursor-pointer font-semibold min-h-[44px] flex items-center">Market watch &amp; options activity</summary><div className="space-y-3 mt-3"><MarketWatch /><ActivityResearch /></div></details>
       <details className="card"><summary className="cursor-pointer font-semibold min-h-[44px] flex items-center">Daily checklist &amp; journal</summary><div className="mt-3"><ClientOnly fallback={<div className="h-64 skeleton" />}><Center /></ClientOnly></div></details>
