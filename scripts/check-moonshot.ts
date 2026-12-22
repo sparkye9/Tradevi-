@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {parseDirectory,rotateMoonSymbols,quoteEligible,volumePace,catalystClass,moonRead,moonContract,chooseExpirations,standardMoonRoot,moonFresh,type MoonQuote} from '../lib/moonshot';
 import {replayMoonshotReports} from '../lib/moonshotBacktest';
 import type {MoonReport} from '../app/api/moonshot/route';
-import {parseTickerRss} from '../lib/moonshotNews';
+import {parseTickerRss,relevantTickerHeadline} from '../lib/moonshotNews';
 import type {TradierContract} from '../lib/tradier';
 import type {RadarBar} from '../lib/marketRadar';
 const now=new Date('2026-12-22T18:15:00Z'),ms=now.getTime(),at=now.toISOString();
@@ -10,8 +10,8 @@ const quote:MoonQuote={symbol:'RKLB',price:100,change:2,volume:500000,avgVolume:
 const c:TradierContract={symbol:'RKLB261224C00100000',expiration:'2026-12-24',strike:100,type:'call',bid:.25,ask:.28,volume:150,openInterest:200,delta:.35,gamma:.05,theta:-.02,vega:.1,iv:.5,greeksUpdated:at,bidTime:at,askTime:at};
 assert.deepEqual(parseDirectory('Symbol,Company,Symbol Type\r\nRKLB,"Rocket, Lab",Equity\r\nSPY,ETF,ETF\r\nRKLB,Duplicate,Equity\r\nBAD1,Adjusted,Equity\nACHR,Archer,Equity'),['ACHR','RKLB']);
 assert.deepEqual(parseDirectory('<html>blocked</html>'),[]);
-assert.deepEqual(rotateMoonSymbols(['ABC','DEF','GHI'],0,2),['ABC','DEF']);
-assert.deepEqual(rotateMoonSymbols(['ABC','DEF','GHI'],180000,2),['GHI']);
+assert.deepEqual(rotateMoonSymbols(['ABC','DEF','GHI'],0,2),['ABC','GHI']);
+assert.deepEqual(rotateMoonSymbols(['ABC','DEF','GHI'],180000,2),['DEF']);
 assert.equal(quoteEligible(quote),true);
 assert.equal(quoteEligible({...quote,type:'etf'}),false);
 assert.equal(quoteEligible({...quote,avgVolume:100}),false);
@@ -63,3 +63,8 @@ assert.equal(replay.closed,1);assert.equal(replay.trades[0].entry,.30);assert.eq
 assert.equal(replayMoonshotReports([req(0,100,.25,.28)],50).closed,0);
 assert.equal(replayMoonshotReports([req(0,100,.25,.28),req(1,100.1,.26,.29)],50).missedOrUnresolved,1);
 console.log('Snapshot replay: next-row ask, bid exits, costs and unresolved trades passed.');
+
+assert.equal(relevantTickerHeadline('Stock Market Midday: Nvidia Drops 4%', 'GILD','Gilead Sciences Inc'),false);
+assert.equal(relevantTickerHeadline('Gilead Sciences announces FDA approval', 'GILD','Gilead Sciences Inc'),true);
+assert.equal(relevantTickerHeadline('GILD announces new results','GILD','Gilead Sciences Inc'),true);
+assert.equal(relevantTickerHeadline('Stocks gain as market rallies','GAIN','Gladstone Investment Corp'),false);

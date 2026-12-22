@@ -27,13 +27,13 @@ export async function moonDirectory(token:string,now:number){
  task??=fetchDirectory(token,now).then(d=>directory=d).finally(()=>task=null);
  return task;
 }
-type RawQuote={symbol:string;last:number;change_percentage:number|null;volume:number;average_volume:number;trade_date:number|null;type?:string;exch?:string};
+type RawQuote={symbol:string;last:number;change_percentage:number|null;volume:number;average_volume:number;trade_date:number|null;type?:string;exch?:string;description?:string};
 export async function moonQuotes(symbols:string[],token:string,signal:AbortSignal){
  const groups:string[][]=[];for(let i=0;i<symbols.length;i+=50)groups.push(symbols.slice(i,i+50));
  const results=await Promise.allSettled(groups.map(async g=>{
   const j=await tradierGet<{quotes:{quote:RawQuote|RawQuote[]}|null}>('/markets/quotes?symbols='+encodeURIComponent(g.join(','))+'&greeks=false',token,signal);
   const raw=j.quotes?.quote,rows=Array.isArray(raw)?raw:raw?[raw]:[];
-  return rows.filter(x=>g.includes(x.symbol)).map((x):MoonQuote=>({symbol:x.symbol,price:x.last,change:x.change_percentage??null,volume:x.volume,avgVolume:x.average_volume,quoteTime:tradierEpochIso(x.trade_date),type:x.type??null,exchange:x.exch??null}));
+  return rows.filter(x=>g.includes(x.symbol)).map((x):MoonQuote=>({symbol:x.symbol,name:x.description??null,price:x.last,change:x.change_percentage??null,volume:x.volume,avgVolume:x.average_volume,quoteTime:tradierEpochIso(x.trade_date),type:x.type??null,exchange:x.exch??null}));
  }));
  const rows=results.flatMap(x=>x.status==='fulfilled'?x.value:[]);
  return {rows,errors:results.filter(x=>x.status==='rejected').length};

@@ -33,7 +33,7 @@ async function scan(token:string,now:Date):Promise<MoonReport>{
   const pace=volumePace(quote,clock.minutes,close);
   const age=quote.quoteTime?Date.now()-Date.parse(quote.quoteTime):Infinity;
   const fresh=age>=-5000&&age<=60000&&!!quote.quoteTime&&inCalloutSession(Date.parse(quote.quoteTime)/1000,session);
-  const rank=(fresh?30:0)+(catalystClass(headline,now.getTime())?.points??0)+Math.min(35,Math.max(0,pace??0)*10)+(Math.abs(quote.change??0)<=8?10:-20);
+  const rank=(fresh?30:0)+(catalystClass(headline,now.getTime())?.points??0)+Math.min(35,Math.max(0,(pace??0)-.8)*18)+Math.min(18,Math.max(0,Math.log10(Math.max(1,quote.volume*quote.price))-5)*6)+(Math.abs(quote.change??0)<=8?10:-20);
   return {quote,origin:newsSymbols.includes(quote.symbol)?'Headline + quote screen':directory.source,news:headline,pace,rank,fresh};
  }).sort((a,b)=>b.rank-a.rank||b.quote.avgVolume-a.quote.avgVolume);
  const chosen=screened.filter(x=>x.fresh).slice(0,6);
@@ -64,7 +64,7 @@ async function scan(token:string,now:Date):Promise<MoonReport>{
     return {info:{expirations,count:raw.length,failures,error:expirations.length?(failures===expirations.length?'All chains failed':null):'No listed expiration in sampled 0–45 day range'},contracts,gamma,unusual:{count:unusual.length,detail:unusual.length?unusual[0].expiration_date+' '+unusual[0].strike+' '+unusual[0].option_type+' · '+(unusual[0].volume/unusual[0].open_interest).toFixed(1)+'× OI':null}};
    }catch{return {info:{...blank,error:'Expiration or chain request failed'},contracts:[],gamma:[],unusual:{count:0,detail:null}};}
   })();
-  const fallbackTask=!r.news?tickerNewsFallback(r.quote.symbol,now.getTime(),signal):Promise.resolve(null);
+  const fallbackTask=!r.news?tickerNewsFallback(r.quote.symbol,r.quote.name,now.getTime(),signal):Promise.resolve(null);
   const [bars,chain,fallback]=await Promise.all([barsTask,chainTask,fallbackTask]);
   if(fallback?.news)fallbackNewsCount++;if(fallback?.error)fallbackNewsFailures++;
   const headline=r.news??fallback?.news??null;

@@ -18,10 +18,11 @@ export function parseDirectory(body:string):string[]{
 export function rotateMoonSymbols(all:string[],now:number,max=SAMPLE_SIZE){
  const symbols=Array.from(new Set(all.filter(s=>/^[A-Z]{1,5}$/.test(s)&&radarSymbol(s)))).sort();
  if(symbols.length<=max)return symbols;
- const chunks=Math.ceil(symbols.length/max),page=Math.floor(now/ROTATION_MS)%chunks,start=page*max;
- return symbols.slice(start,start+max);
+ const chunks=Math.ceil(symbols.length/max),page=Math.floor(now/ROTATION_MS)%chunks;
+ // Interleave alphabetically sorted symbols, so each rotation samples all regions of the directory.
+ return symbols.filter((_,i)=>i%chunks===page);
 }
-export type MoonQuote={symbol:string;price:number;change:number|null;volume:number;avgVolume:number;quoteTime:string|null;type:string|null;exchange:string|null};
+export type MoonQuote={symbol:string;name?:string|null;price:number;change:number|null;volume:number;avgVolume:number;quoteTime:string|null;type:string|null;exchange:string|null};
 export function volumePace(q:MoonQuote,minutes:number,close:number):number|null{
  if(!good(q.volume)||!good(q.avgVolume)||q.avgVolume<=0||q.volume<0||minutes<585||minutes>=close)return null;
  return q.volume/q.avgVolume/Math.max(.15,Math.min(1,(minutes-570)/(close-570)));
