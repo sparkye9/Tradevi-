@@ -177,7 +177,7 @@ export async function fetchFinvizPublicScreener(
     const row = rows[i];
     if (row.length < 5) continue;
     const symbol = (iT >= 0 ? row[iT] : '').toUpperCase().trim();
-    if (!/^[A-Z][A-Z0-9.-]{0,7}$/.test(symbol) || (!discoveryPage && !upperTickers.includes(symbol))) continue;
+    if (!symbol || (discoveryPage ? !/^[A-Z][A-Z0-9.-]{0,7}$/.test(symbol) : !upperTickers.includes(symbol))) continue;
 
     const price = iPrice >= 0 ? parseNum(row[iPrice]) : null;
     const changePercent = iChange >= 0 ? parsePct(row[iChange]) : null;
