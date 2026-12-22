@@ -12,7 +12,7 @@ export function parseTickerRss(xml:string,symbol:string,now:number):RadarNews[]{
 export function relevantTickerHeadline(title:string,symbol:string,name?:string|null){
  // Explicit ticker match or distinctive issuer name phrase. Never grant points
  // merely because the RSS endpoint associates a broad headline with a ticker.
- const words=title.match(/[A-Za-z0-9]+/g)??[];
+ const words:string[]=title.match(/[A-Za-z0-9]+/g)??[];
  if(symbol.length>=2&&words.includes(symbol))return true;
  const normalize=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
  const ignored=new Set(['inc','incorporated','corp','corporation','company','co','limited','ltd','plc','class','common','stock','holdings','holding','group','adr','ordinary','shares','the','sa','ag','lp']);
