@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {parseDirectory,rotateMoonSymbols,quoteEligible,volumePace,catalystClass,moonRead,moonContract,chooseExpirations,standardMoonRoot,moonFresh,type MoonQuote} from '../lib/moonshot';
+import {parseDirectory,rotateMoonSymbols,quoteEligible,volumePace,moonReference,catalystClass,moonRead,moonContract,chooseExpirations,standardMoonRoot,moonFresh,type MoonQuote} from '../lib/moonshot';
 import {replayMoonshotReports} from '../lib/moonshotBacktest';
 import type {MoonReport} from '../app/api/moonshot/route';
 import {parseTickerRss,relevantTickerHeadline} from '../lib/moonshotNews';
@@ -68,3 +68,14 @@ assert.equal(relevantTickerHeadline('Stock Market Midday: Nvidia Drops 4%', 'GIL
 assert.equal(relevantTickerHeadline('Gilead Sciences announces FDA approval', 'GILD','Gilead Sciences Inc'),true);
 assert.equal(relevantTickerHeadline('GILD announces new results','GILD','Gilead Sciences Inc'),true);
 assert.equal(relevantTickerHeadline('Stocks gain as market rallies','GAIN','Gladstone Investment Corp'),false);
+
+const afterHours=new Date('2026-12-22T22:00:00Z');
+const reference=moonReference({...quote,quoteTime:'2026-12-22T21:00:00Z',volume:1000000},afterHours);
+assert.equal(reference?.date,'2026-12-22');assert.equal(reference?.volumeRatio,2);
+assert.equal(moonReference({...quote,quoteTime:'2026-12-18T21:00:00Z'},afterHours),null);
+assert.equal(moonReference({...quote,quoteTime:'2026-12-22T22:01:00Z'},afterHours),null);
+assert.equal(moonReference({...quote,quoteTime:null},afterHours),null);
+assert.equal(moonReference({...quote,quoteTime:'2026-12-22T21:00:00Z'},new Date('2026-12-23T02:00:00Z'))?.date,'2026-12-22');
+assert.equal(moonContract([c],'call',100,afterHours,35,'all'),null,'no off-hours option qualification');
+assert.equal(moonFresh(early,quote,afterHours.getTime()),false,'reference quotes may not become entries');
+console.log('Reference-session research: recent timestamp, old/future rejection, overnight and no live entry checks passed.');
