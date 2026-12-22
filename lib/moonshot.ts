@@ -3,7 +3,7 @@ import {radarSymbol,radarPressure,type RadarBar,type RadarNews} from './marketRa
 import {scanSmartFlowV4,type V4Read} from './smartFlowV4';
 import type {TradierContract} from './tradier';
 import {expiryCandidates,contractForBudget,type ExpiryMode} from './optionPicks';
-import {equitySession} from './marketData/session';
+import {equitySession,etWallClock} from './marketData/session';
 export const SAMPLE_SIZE=180;
 export const ROTATION_MS=180000;
 export const MOON_FALLBACK='ACHR JOBY RKLB LUNR ASTS SOUN BBAI IONQ RGTI QBTS QUBT SERV APLD NBIS CRDO ALAB AMBA SMCI ARM SWKS ON MCHP AEHR AMKR MP UUUU LEU OKLO SMR DNN UEC NNE CCJ CLS VRT HIMS RXRX CRSP NTLA BEAM EDIT VKTX IBRX SMMT RIVN LCID QS ENVX MVST CHPT EVGO BLNK PLUG FCEL FSLR ENPH SEDG RUN TOST UPST AFRM SOFI HOOD NU OPEN RKT BROS CAVA SBUX ELF BIRK CELH DUOL RBLX U SNAP PINS RDDT PATH AI GTLB DOCN DDOG NET FROG BILL MSTR IREN CORZ HUT WULF CIFR BTDR BTBT WBD FUBO AMC GME DKNG PENN RUM TMC ALB LAC BTU CDE HL AG PAAS SBSW NE PBR OXY APA RIG BKR OUST INVZ AUR'.split(' ');
@@ -29,6 +29,19 @@ export function volumePace(q:MoonQuote,minutes:number,close:number):number|null{
 }
 export function quoteEligible(q:MoonQuote):boolean {
  return radarSymbol(q.symbol)&&q.type==='stock'&&!!q.exchange&&['N','Q','A','P','Z','V'].includes(q.exchange)&&good(q.price)&&q.price>=3&&good(q.avgVolume)&&q.avgVolume>=150000&&good(q.volume)&&q.volume>=0;
+}
+/** Separate reference-only research from live triggers. Reject old sessions and future quotes. */
+export function moonReference(q:MoonQuote,now:Date){
+ if(!quoteEligible(q)||!q.quoteTime)return null;
+ const time=Date.parse(q.quoteTime),ms=now.getTime();
+ if(!Number.isFinite(time)||time>ms+5000)return null;
+ const {ymd}=etWallClock(new Date(time)),s=equitySession(now);
+ if(ymd!==s.lastCompletedSession&&!(s.tradingDay&&ymd===s.todayEt))return null;
+ const volumeRatio=q.volume/q.avgVolume;
+ const change=good(q.change)?Math.abs(q.change):null;
+ // Reported cumulative volume versus average daily volume; not a time-adjusted RVOL.
+ const rank=Math.min(60,volumeRatio*24)+(change==null?0:change<=2?10:change<=8?20:change<=12?5:-20)+Math.min(10,Math.max(0,Math.log10(Math.max(1,q.volume*q.price))-5)*3)+(ymd===s.todayEt?15:0);
+ return {date:ymd,volumeRatio,rank};
 }
 export function catalystClass(n:RadarNews|null,now:number){
  if(!n||!stamp(n.publishedAt,now,86400000))return null;
