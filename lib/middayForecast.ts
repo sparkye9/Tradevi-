@@ -9,9 +9,9 @@ export function sessionBars(bars:Bar[],date:string){
  const start=etDaytimeMs(date,570)/1000,end=etDaytimeMs(date,regularCloseMinutes(date))/1000;
  const map=new Map<number,Bar>();
  for(const b of bars)if(b.time>=start&&b.time<end&&b.time%300===0&&[b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)&&b.low>0&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close)&&b.volume>0)map.set(b.time,b);
- return [...map.values()].sort((a,b)=>a.time-b.time);
+ return Array.from(map.values()).sort((a,b)=>a.time-b.time);
 }
-function complete(bars:Bar[],date:string,from:number,to:number){
+export function complete(bars:Bar[],date:string,from:number,to:number){
  const start=etDaytimeMs(date,from)/1000,end=etDaytimeMs(date,to)/1000;
  const rows=bars.filter(b=>b.time>=start&&b.time<end);
  return rows.length===(to-from)/5&&rows.every((b,i)=>b.time===start+i*300)?rows:null;
@@ -47,7 +47,7 @@ export function evaluate(bars:Bar[],date:string,plan:Plan,asOf:number){
  return until===DEADLINE?'TIMEOUT' as const:'PENDING' as const;
 }
 export function replay(bars:Bar[],today:string,side:Plan['side']|null){
- const dates=[...new Set(bars.map(b=>etWallClock(new Date(b.time*1000)).ymd))].filter(d=>d<today&&isEquityTradingDay(d)&&regularCloseMinutes(d)===960).sort();
+ const dates=Array.from(new Set(bars.map(b=>etWallClock(new Date(b.time*1000)).ymd))).filter(d=>d<today&&isEquityTradingDay(d)&&regularCloseMinutes(d)===960).sort();
  let hits=0,stops=0,timeouts=0,skips=0,missing=0;
  for(const date of dates){
   const all=sessionBars(bars,date);
