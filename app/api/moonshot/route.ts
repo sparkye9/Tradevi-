@@ -1,10 +1,8 @@
 import {NextResponse} from 'next/server';
-import {finnhubAccess} from '@/lib/finnhubAccess';
-import {finnhubNews} from '@/lib/finnhubNews';
+import {finnhubAccess,finnhubSetupMessage} from '@/lib/finnhubAccess';
 import {getToken,tradierGet,fetchExpirations,fetchChain,tradierEpochIso,type TradierContract} from '@/lib/tradier';
 import {moonDirectory,moonQuotes} from '@/lib/moonshotSources';
-import {tickerNewsFallback} from '@/lib/moonshotNews';
-import {readRadarNews} from '@/lib/radarNewsSource';
+import {readRadarNews,readTickerRadarNews} from '@/lib/radarNewsSource';
 import {rateLimit} from '@/lib/rateLimit';
 import {etWallClock,regularCloseMinutes} from '@/lib/marketData/session';
 import {calloutSession,inCalloutSession} from '@/lib/overnightSession';
@@ -17,15 +15,15 @@ export const dynamic='force-dynamic';
 export const maxDuration=30;
 const TTL=60000;
 type Row={reference?:NonNullable<ReturnType<typeof moonReference>>;quote:MoonQuote;origin:string;pace:number|null;news:RadarNews|null;read:MoonRead;contracts:TradierContract[];chain:{expirations:string[];count:number;failures:number;error:string|null};gamma:GammaResearch[];unusual:{count:number;detail:string|null}};
-export type MoonReport={asOf:string;session:string;universe:number;requested:number;received:number;eligible:number;barChecks:number;chainChecks:number;directorySource:string;directoryError:string|null;newsError:string|null;newsProvider?:string;privateNews?:'active'|'locked'|'setup'|'invalid';newsCount:number;fallbackNewsCount:number;fallbackNewsFailures:number;quoteFailures:number;rows:Row[];message:string};
+export type MoonReport={asOf:string;session:string;universe:number;requested:number;received:number;eligible:number;barChecks:number;chainChecks:number;directorySource:string;directoryError:string|null;newsError:string|null;newsProvider?:string;privateNews?:'active'|'locked'|'setup'|'invalid';newsSetup?:string|null;newsCount:number;fallbackNewsCount:number;fallbackNewsFailures:number;quoteFailures:number;rows:Row[];message:string};
 const cache=new Map<string,{at:number;report:MoonReport}>(),tasks=new Map<string,Promise<MoonReport>>();
 const pad=(m:number)=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 async function scan(token:string,now:Date,finnKey:string|null):Promise<MoonReport>{
  const session=calloutSession(now),clock=etWallClock(now),close=regularCloseMinutes(clock.ymd);
  const base:MoonReport={asOf:now.toISOString(),session:session.kind,universe:0,requested:0,received:0,eligible:0,barChecks:0,chainChecks:0,directorySource:'Not checked',directoryError:null,newsError:null,newsCount:0,fallbackNewsCount:0,fallbackNewsFailures:0,quoteFailures:0,rows:[],message:''};
  const liveStockSession=['REGULAR','PREMARKET','AFTER_HOURS'].includes(session.kind);
- const [directory,primary]=await Promise.all([moonDirectory(token,now.getTime()),finnKey?finnhubNews(finnKey,now.getTime()):readRadarNews(now,session.kind)]);
- const newsProvider=finnKey?'Finnhub':'Tiingo';
+ const [directory,primary]=await Promise.all([moonDirectory(token,now.getTime()),readRadarNews(now,finnKey)]);
+ const newsProvider=finnKey?'Finnhub':'Yahoo ticker RSS';
  const news=primary;
  const sample=rotateMoonSymbols(directory.symbols,now.getTime());
  const newsSymbols=Array.from(new Set(news.rows.map(n=>n.symbol).filter(s=>/^[A-Z]{1,5}$/.test(s)))).slice(0,20);
@@ -76,8 +74,7 @@ async function scan(token:string,now:Date,finnKey:string|null):Promise<MoonRepor
   })();
   const fallbackTask=(async()=>{
    if(r.news)return null;
-   if(finnKey&&!primary.error){const f=await finnhubNews(finnKey,now.getTime(),r.quote.symbol);if(f.rows.length)return {news:f.rows[0],error:null};}
-   return tickerNewsFallback(r.quote.symbol,r.quote.name,now.getTime(),signal);
+   return readTickerRadarNews(r.quote.symbol,r.quote.name,now.getTime(),signal,primary.error?null:finnKey);
   })();
   const [bars,chain,fallback]=await Promise.all([barsTask,chainTask,fallbackTask]);
   if(fallback?.news)fallbackNewsCount++;if(fallback?.error)fallbackNewsFailures++;
@@ -99,13 +96,13 @@ export async function GET(request:Request){
  const headers={'Cache-Control':'private, no-store','Vercel-CDN-Cache-Control':'no-store','Vary':'X-Moonshot-Access'};
  const key=process.env.FINNHUB_API_KEY?.trim(),secret=process.env.MOONSHOT_PRIVATE_ACCESS_KEY?.trim();
  const supplied=request.headers.get('X-Moonshot-Access')??'';
- const privateNews=finnhubAccess(key,secret,supplied),valid=privateNews==='active';
+ const privateNews=finnhubAccess(key,secret,supplied),valid=privateNews==='active',newsSetup=finnhubSetupMessage(key,secret);
  const scope=valid?'private':'public';
  const now=new Date(),s=calloutSession(now),hit=cache.get(scope);
- if(hit&&Date.now()-hit.at<TTL&&hit.report.session===s.kind)return NextResponse.json({...hit.report,privateNews},{headers});
+ if(hit&&Date.now()-hit.at<TTL&&hit.report.session===s.kind)return NextResponse.json({...hit.report,privateNews,newsSetup},{headers});
  try{
   let task=tasks.get(scope);
   if(!task){task=scan(token,now,valid?key!:null).then(report=>{cache.set(scope,{at:Date.now(),report});return report;}).finally(()=>tasks.delete(scope));tasks.set(scope,task);}
-  return NextResponse.json({...await task,privateNews},{headers});
+  return NextResponse.json({...await task,privateNews,newsSetup},{headers});
  }catch{return NextResponse.json({error:'Moonshot market-provider request failed.'},{status:503,headers});}
 }

@@ -77,7 +77,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   check('no Tradier token → UNAVAILABLE, no candidates', none.status === 'UNAVAILABLE' && none.candidates.length === 0, none.status);
 
   process.env.TRADIER_TOKEN = SECRET;
-  delete process.env.TIINGO_API_KEY;
+  process.env.TIINGO_API_KEY = 'boats-only-secret';
   calls.length = 0;
   const r = await runScan({ budget: 50, symbol: null, minDte: 1, maxDte: 14, minDelta: 0.2 }, NOW);
   const text = JSON.stringify(r);
@@ -101,7 +101,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   check('ACTIONABLE requires STRONG band', !ibit || ibit.status !== 'ACTIONABLE' || ibit.band === 'STRONG');
   check('callout only when actionable', !ibit || (ibit.status === 'ACTIONABLE') === !!ibit.callout);
   check('Yahoo marked Disconnected (supplemental, failed)', r.providers.some((p) => p.provider === 'Yahoo Finance' && p.state === 'Disconnected'));
-  check('Tiingo marked Unsupported without a key', r.providers.some((p) => p.provider === 'Tiingo' && p.state === 'Unsupported'));
+  check('BTC uses supplemental Yahoo, never sends BOATS key to other products', calls.some(u=>u.includes('/BTC-USD?')) && !calls.some(u=>u.includes('api.tiingo.com')) && r.providers.some(p=>p.role.includes('BTC driver')&&p.state==='Disconnected'));
   check('calendar marked Disconnected', r.providers.some((p) => p.provider === 'Economic calendar' && p.state === 'Disconnected'));
   check('flat symbols rejected with a reason', r.rejections.some((x) => x.symbol === 'SPY' && x.reason.length > 10), r.rejections.slice(0, 3));
   check('score is not called a probability', r.rules.scoreIsProbability === false && r.disclosures.some((d) => /NOT probabilities/.test(d)));

@@ -7,3 +7,10 @@ export function finnhubAccess(key:string|null|undefined,secret:string|null|undef
  if(supplied.length>512||Buffer.byteLength(supplied)!==Buffer.byteLength(secret))return 'invalid';
  return timingSafeEqual(Buffer.from(supplied),Buffer.from(secret))?'active':'invalid';
 }
+
+/** Explain missing deployment configuration without exposing credential values. */
+export function finnhubSetupMessage(key:string|null|undefined,secret:string|null|undefined):string|null{
+ if(!key)return 'FINNHUB_API_KEY is not configured in this deployment.';
+ if(!secret||secret.length<20||secret.length>512)return 'MOONSHOT_PRIVATE_ACCESS_KEY must contain 20–512 characters in this deployment.';
+ return null;
+}

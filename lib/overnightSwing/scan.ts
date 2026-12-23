@@ -3,13 +3,12 @@
  * the contract engine and the gates, and returns the API payload.
  *
  * Providers: Tradier (quotes, 5-minute bars, daily history, option chains,
- * greeks), Tiingo (BTC crypto bars; BOATS overnight snapshots in monitor
- * mode), Yahoo (index futures — SUPPLEMENTAL, delayed ~10–15 min, labeled),
+ * greeks), Tiingo BOATS (overnight snapshots in monitor mode), Yahoo
+ * (index futures and BTC — SUPPLEMENTAL, delay labeled),
  * Forex Factory calendar (high-impact events). No secret ever leaves here.
  */
 import { fetchChainsInRange, fetchTradierQuotes, getToken, tradierGet, type TradierQuote } from '../tradier';
 import { etWallClock, isEquityTradingDay, previousTradingDay } from '../marketData/session';
-import { fetchCryptoBars, tiingoKey } from '../marketData/tiingo';
 import { fetchYahooCandles } from '../yahooChart';
 import { highImpactCalendar } from '../trendBias';
 import { REGISTRY, WATCHLIST, addDays, entryWindow, swingClock, ELIGIBILITY_SOURCE, ELIGIBILITY_VERIFIED, ENTRY_BUFFER_MIN, fmtEt, type SwingClock } from './hours';
@@ -163,28 +162,19 @@ async function fetchDrivers(now: Date, vix: TradierQuote | undefined, health: Pr
     checkedAt: iso(now),
   });
   if (out.NQ) out['NQ-inverse'] = { ...out.NQ, name: 'NQ futures (inverse ETF)', sign: -1 };
-  const key = tiingoKey();
-  if (!key) {
-    health.push({ provider: 'Tiingo', role: 'BTC driver, BOATS overnight underlying prices', state: 'Unsupported', detail: 'TIINGO_API_KEY not configured.', checkedAt: iso(now) });
-  } else {
-    const btc = await cachedBtc(now, key);
-    if (btc.error) health.push({ provider: 'Tiingo', role: 'BTC driver (crypto 5-min bars)', ...healthFromError(btc.error), checkedAt: iso(now) });
-    else {
-      const ch = hourChange(btc.bars);
-      health.push({ provider: 'Tiingo', role: 'BTC driver (crypto 5-min bars)', state: ch === null ? 'Stale' : 'Connected', detail: ch === null ? 'No recent BTC bar.' : `BTC last-hour ${ch >= 0 ? '+' : ''}${ch}%.`, checkedAt: iso(now) });
-      out.BTC = { name: 'BTC/USD', changePct: ch, source: 'Tiingo crypto (aggregated exchanges)', sign: 1 };
-    }
+  // BOATS credentials are never sent to the crypto endpoint. Use the same
+  // supplemental Yahoo chart provider already used for futures.
+  try {
+    const btc = await fetchYahooCandles('BTC-USD','1d','5m',false,AbortSignal.timeout(5000));
+    const completed=btc.candles.filter(b=>b.time+300<=now.getTime()/1000);
+    const ch = hourChange(completed);
+    health.push({ provider: 'Yahoo Finance', role: 'BTC driver (supplemental 5-min bars)', state: ch === null ? 'Stale' : 'Delayed', detail: ch === null ? 'No recent completed BTC bar.' : `BTC last-hour ${ch >= 0 ? '+' : ''}${ch}% (supplemental only).`, checkedAt: iso(now) });
+    out.BTC = { name: 'BTC/USD', changePct: ch, source: 'Yahoo (supplemental; may be delayed)', sign: 1 };
+  } catch {
+    health.push({ provider: 'Yahoo Finance', role: 'BTC driver (supplemental 5-min bars)', state: 'Disconnected', detail: 'BTC bars unavailable — no BTC driver credit.', checkedAt: iso(now) });
   }
   if (vix?.price && vix.changePercent != null) out.VIX = { name: 'VIX', changePct: r2(vix.changePercent), source: 'Tradier (session change, not last hour)', sign: 1 };
   return out;
-}
-
-let btcCache: { at: number; v: Awaited<ReturnType<typeof fetchCryptoBars>> } | null = null;
-async function cachedBtc(now: Date, key: string) {
-  if (btcCache && now.getTime() - btcCache.at < 5 * 60_000) return btcCache.v;
-  const v = await fetchCryptoBars('btcusd', new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10), key, now.getTime());
-  if (!v.error) btcCache = { at: now.getTime(), v };
-  return v;
 }
 
 function calloutText(c: Candidate): string | null {

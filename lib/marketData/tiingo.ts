@@ -158,12 +158,13 @@ export async function fetchTiingoOvernightBars(
   }
 }
 
-/** One budgeted Tiingo GET. Shares the hourly budget and the 401/403/429 pause with the overnight scanner. */
+/** One budgeted BOATS GET. Refuse other products before spending BOATS capacity. */
 export async function tiingoGetJson(
   path: string,
   key: string,
   nowMs = Date.now(),
 ): Promise<{ json: unknown; error: null; status: number } | { json: null; error: string; status: number | null }> {
+  if (!path.startsWith('/boats/')) return {json:null,error:'TIINGO_API_KEY is reserved for BOATS; non-BOATS request blocked.',status:null};
   const blocked = spend(nowMs);
   if (blocked) return { json: null, error: blocked, status: null };
   try {
@@ -229,10 +230,3 @@ export async function fetchBoatsSnapshots(symbols: string[], key: string, nowMs 
   return r.error ? { snapshots: [], error: r.error } : { snapshots: parseBoatsSnapshots(r.json), error: null };
 }
 
-/** Crypto 5-minute bars (e.g. btcusd) from startDate (UTC date). One budgeted request. */
-export async function fetchCryptoBars(ticker: string, startDate: string, key: string, nowMs = Date.now()): Promise<{ bars: PlanBar[]; error: string | null }> {
-  const r = await tiingoGetJson(`/tiingo/crypto/prices?tickers=${encodeURIComponent(ticker)}&startDate=${startDate}&resampleFreq=5min`, key, nowMs);
-  if (r.error) return { bars: [], error: r.error };
-  const data = Array.isArray(r.json) ? (r.json[0] as { priceData?: unknown } | undefined)?.priceData : null;
-  return { bars: parseTiingoBars(data ?? []), error: null };
-}

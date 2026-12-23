@@ -1,7 +1,8 @@
 import {NextResponse} from 'next/server';
 import {fetchFinvizPublicScreener} from '@/lib/finviz-public';
 import {fetchTradierQuotes,getToken,tradierGet} from '@/lib/tradier';
-import {readRadarNews} from '@/lib/radarNewsSource';
+import {finnhubAccess,finnhubSetupMessage} from '@/lib/finnhubAccess';
+import {readRadarNews,readTickerRadarNews} from '@/lib/radarNewsSource';
 import {calloutSession,inCalloutSession} from '@/lib/overnightSession';
 import {etWallClock} from '@/lib/marketData/session';
 import {radarSymbol,radarRank,radarPressure,type RadarNews,type RadarBar} from '@/lib/marketRadar';
@@ -11,9 +12,9 @@ import {rateLimit} from '@/lib/rateLimit';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=30;
-async function scan(){
+async function scan(finnKey:string|null){
  const now=new Date(),session=calloutSession(now),clock=etWallClock(now);
- const [p1,p2,news]=await Promise.all([fetchFinvizPublicScreener([],1),fetchFinvizPublicScreener([],21),readRadarNews(now,session.kind)]);
+ const [p1,p2,news]=await Promise.all([fetchFinvizPublicScreener([],1),fetchFinvizPublicScreener([],21),readRadarNews(now,finnKey)]);
  const seeds=new Map<string,{symbol:string;rvol:number|null;change:number|null;price:number|null;news:RadarNews|null;origin:string}>();
  for(const p of [p1,p2])for(const r of p.data){
   if(!radarSymbol(r.symbol)||r.price==null||r.price<5||r.avgVolume==null||r.avgVolume<200000||r.rvol==null||r.rvol<1.5)continue;
@@ -22,7 +23,7 @@ async function scan(){
  for(const n of news.rows){
   const s=seeds.get(n.symbol);
   if(s){if(!s.news)s.news=n;}
-  else if(seeds.size<60)seeds.set(n.symbol,{symbol:n.symbol,rvol:null,change:null,price:null,news:n,origin:'Tiingo headline'});
+  else if(seeds.size<60)seeds.set(n.symbol,{symbol:n.symbol,rvol:null,change:null,price:null,news:n,origin:'Finnhub headline'});
  }
  const token=getToken(),connected=!!token&&process.env.TRADIER_ENV!=='sandbox';
  const quotes=connected&&seeds.size?await fetchTradierQuotes(Array.from(seeds.keys())):{quotes:[],sourceError:connected?undefined:'Production Tradier connection required'};
@@ -31,7 +32,7 @@ async function scan(){
  const candidates=Array.from(seeds.values()).flatMap(s=>{
   const q=by.get(s.symbol);
   // News-only symbols must pass the provider liquidity screen and be exchange listed.
-  if(s.origin==='Tiingo headline'&&(!q||!q.exchange||!['N','Q','A','P','Z','V'].includes(q.exchange)||q.price==null||q.price<5||q.avgVolume==null||q.avgVolume<200000))return [];
+  if(s.origin==='Finnhub headline'&&(!q||!q.exchange||!['N','Q','A','P','Z','V'].includes(q.exchange)||q.price==null||q.price<5||q.avgVolume==null||q.avgVolume<200000))return [];
   if(q?.price!=null&&q.price<5)return [];
   const verifiedPrice=q?.price!=null&&Number.isFinite(q.price)&&q.price>0&&!!q.quoteTime;
   const age=verifiedPrice&&q?.quoteTime?(Date.now()-Date.parse(q.quoteTime))/1000:Infinity;
@@ -41,6 +42,7 @@ async function scan(){
  const pad=(n:number)=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
  const deadline=AbortSignal.timeout(10000);
  const rows=await Promise.all(candidates.slice(0,10).map(async(r,i)=>{
+  const tickerTask=r.news?Promise.resolve(null):readTickerRadarNews(r.symbol,null,now.getTime(),AbortSignal.timeout(7000),i<6&&!news.error?finnKey:null);
   let pressure:ReturnType<typeof radarPressure>=null,flow:ReturnType<typeof scanSmartFlowV4>|null=null,detail:string|null=null;
   if(i<6&&r.fresh&&token&&connected){
    try{
@@ -57,19 +59,23 @@ async function scan(){
   }
   const fresh=r.fresh&&!!r.quoteTime&&Date.now()-Date.parse(r.quoteTime)<=90000;
   if(!fresh){pressure=null;flow=null;}
-  return {...r,fresh,pressure,flow,detail,rank:radarRank(r.rvol,r.change,!!r.news,pressure)};
+  const ticker=await tickerTask,headline=r.news??ticker?.news??null;
+  return {...r,news:headline,newsError:ticker?.error??null,fresh,pressure,flow,detail,rank:radarRank(r.rvol,r.change,!!headline,pressure)};
  }));
- return {asOf:new Date().toISOString(),session:session.kind,discovered:seeds.size,eligible:candidates.length,rows:rows.sort((a,b)=>b.rank-a.rank),sources:{finviz:[p1,p2].map(p=>({count:p.data.length,error:p.sourceError??null})),news:{count:news.rows.length,error:news.error,asOf:news.at?new Date(news.at).toISOString():null},quotesError:quotes.sourceError??null},coverage:'Two filtered Finviz pages + up to 100 Tiingo headlines; 10 shortlisted, up to 6 minute-bar checks. Not an exhaustive exchange scan.'};
+ return {asOf:new Date().toISOString(),session:session.kind,discovered:seeds.size,eligible:candidates.length,rows:rows.sort((a,b)=>b.rank-a.rank),sources:{finviz:[p1,p2].map(p=>({count:p.data.length,error:p.sourceError??null})),news:{provider:finnKey?'Finnhub + ticker RSS':'Yahoo ticker RSS',count:rows.filter(r=>!!r.news).length,error:news.error,failed:rows.filter(r=>!!r.newsError).length,asOf:news.at?new Date(news.at).toISOString():null},quotesError:quotes.sourceError??null},coverage:'Two filtered Finviz pages, private Finnhub headlines when unlocked, ticker-specific RSS backup; 10 shortlisted, up to 6 minute-bar checks. Not an exhaustive exchange scan.'};
 }
 type Report=Awaited<ReturnType<typeof scan>>;
-let cache:{at:number;report:Report}|null=null;
-let task:Promise<Report>|null=null;
+const cache=new Map<string,{at:number;report:Report}>(),tasks=new Map<string,Promise<Report>>();
 export async function GET(request:Request){
  const limited=rateLimit(request,'market-radar',{capacity:3,perMinute:2});if(limited)return limited;
- const headers={'Cache-Control':'no-store','Vercel-CDN-Cache-Control':'max-age=30'};
- if(cache&&Date.now()-cache.at<60000)return NextResponse.json(cache.report,{headers});
+ const headers={'Cache-Control':'private, no-store','Vercel-CDN-Cache-Control':'no-store','Vary':'X-Moonshot-Access'};
+ const key=process.env.FINNHUB_API_KEY?.trim(),secret=process.env.MOONSHOT_PRIVATE_ACCESS_KEY?.trim();
+ const privateNews=finnhubAccess(key,secret,request.headers.get('X-Moonshot-Access')??''),newsSetup=finnhubSetupMessage(key,secret);
+ const enabled=privateNews==='active',scope=enabled?'private':'public',hit=cache.get(scope);
+ if(hit&&Date.now()-hit.at<60000)return NextResponse.json({...hit.report,privateNews,newsSetup},{headers});
  try{
-  task??=scan().then(report=>{cache={at:Date.now(),report};return report;}).finally(()=>task=null);
-  return NextResponse.json(await task,{headers});
+  let task=tasks.get(scope);
+  if(!task){task=scan(enabled?key!:null).then(report=>{cache.set(scope,{at:Date.now(),report});return report;}).finally(()=>tasks.delete(scope));tasks.set(scope,task);}
+  return NextResponse.json({...await task,privateNews,newsSetup},{headers});
  }catch{return NextResponse.json({error:'Market radar provider request failed'},{status:503});}
 }
