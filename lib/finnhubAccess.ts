@@ -1,6 +1,6 @@
 import {timingSafeEqual} from 'node:crypto';
 /** Opt-in only after Vercel Authentication protects ALL deployment URLs. Never trust a client-supplied header as proof of protection. */
-export function privateVercelDeployment(env:NodeJS.ProcessEnv=process.env):boolean{
+export function privateVercelDeployment(env:Readonly<Record<string,string|undefined>>=process.env):boolean{
  return env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&env.TRADEVI_PRIVATE_DEPLOYMENT==='vercel-authenticated';
 }
 export type FinnhubAccessState='active'|'locked'|'setup'|'invalid';
