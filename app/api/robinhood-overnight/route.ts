@@ -8,9 +8,10 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=30;
 const SNAP_MS=15*60000;
-let atsCache:{at:number;snapshots:BoatsSnapshot[];error:string|null}|null=null;
-let atsTask:Promise<NonNullable<typeof atsCache>>|null=null;
-async function boats(now:number){
+type AtsResult={at:number;snapshots:BoatsSnapshot[];error:string|null};
+let atsCache:AtsResult|null=null;
+let atsTask:Promise<AtsResult>|null=null;
+async function boats(now:number):Promise<AtsResult>{
  const key=tiingoKey();if(!key)return {at:now,snapshots:[],error:'TIINGO_API_KEY not configured; no overnight stock quotes.'};
  if(atsCache&&now-atsCache.at<SNAP_MS)return atsCache;
  if(!atsTask)atsTask=fetchBoatsSnapshots([...ROBINHOOD_WATCH],key,now).then(r=>atsCache={at:now,...r}).finally(()=>atsTask=null);
