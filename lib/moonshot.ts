@@ -47,7 +47,7 @@ export function catalystClass(n:RadarNews|null,now:number){
  if(!n||!stamp(n.publishedAt,now,86400000))return null;
  const title=n.title.toLowerCase();
  const category=/\b(fda|clinical trial|phase [123]|regulatory approval)\b/.test(title)?'Biotech / regulatory':/\b(contract|award|agreement|order|partnership)\b/.test(title)?'Contract / partnership':/\b(earnings|guidance|revenue|results|forecast)\b/.test(title)?'Earnings / guidance':/\b(acquisition|merger|acquire|takeover)\b/.test(title)?'M&A':/\b(insider purchase|form 4|sec filing)\b/.test(title)?'Filing / insider':/\b(ai|artificial intelligence|semiconductor|data center|energy|infrastructure)\b/.test(title)?'Sector development':'Other headline';
- return {category,points:(now-Date.parse(n.publishedAt)<=6*3600000?10:5)+(category==='Other headline'||n.source==='Yahoo Finance ticker feed'?0:10)};
+ return {category,points:(now-Date.parse(n.publishedAt)<=6*3600000?10:5)+(category==='Other headline'||(n.source==='Yahoo Finance ticker feed'||n.source.startsWith('Finnhub · '))?0:10)};
 }
 export type MoonState='ACCUMULATING'|'PRE-BREAKOUT'|'TRIGGERED'|'EXTENDED'|'INVALIDATED'|'WAIT';
 export type MoonPlan={entry:number;stop:number;target1:number;target2:number;observedAt:number};
