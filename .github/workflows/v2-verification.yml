@@ -55,3 +55,5 @@ jobs:
       - run: npm ci
       - name: Compare six fixed models on available historical ETF bars
         run: npx tsx scripts/replay-midday-models.ts
+      - name: Compare 18 additional direction variants and chronological model selection
+        run: npx tsx scripts/replay-direction-research.ts

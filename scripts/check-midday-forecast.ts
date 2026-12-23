@@ -37,3 +37,23 @@ assert.equal(cmp.results.find(x=>x.model==='vwap-momentum')?.holdout.smallSample
 assert.equal(compareModels(after,day).sessions,0);
 assert.equal(compareModels(after.slice(0,70),'2026-12-23').missing,1);
 console.log('Six midday model fixture comparisons: causal, bullish/bearish, stop-first, sample and date gates passed.');
+
+import {VARIANTS,researchPlan,simulate,researchReplay} from '../lib/directionResearch';
+for(const cfg of VARIANTS){
+ const at=etDaytimeMs(day,cfg.at);
+ const pre=bars.filter(b=>(b.time+300)*1000<=at);
+ assert.deepEqual(researchPlan(cfg,day,bars,[bars,bars],[],at),researchPlan(cfg,day,pre,[pre,pre],[],at),'causal '+cfg.id);
+ assert.equal(researchPlan(cfg,day,bars,[bars,bars],[],at-1).plan,null);
+}
+const anchor=VARIANTS[0];
+const anchorP=researchPlan(anchor,day,bars,[],[],signal).plan!;
+assert.equal(anchorP.side,'UP');
+const sameBar=bars.map((b,i)=>i===24?{...b,high:anchorP.target+.01,low:anchorP.stop-.01}:b);
+assert.equal(simulate(anchor,day,sameBar,anchorP)?.outcome,'stop');
+assert.equal(simulate(anchor,day,bars.slice(0,25),anchorP),null);
+const lab=researchReplay({SPY:bars,QQQ:bars,IWM:bars},'2026-12-23');
+assert.equal(lab.variants,18);
+assert.equal(lab.report[0].walkForward.trades,0,'no same-day training');
+assert.equal(lab.report[0].sessions,1);
+assert.equal(researchReplay({SPY:bars,QQQ:bars,IWM:bars},day).report[0].sessions,0);
+console.log('Direction research: 18 fixed variants, causal windows, conservative fills and walk-forward exclusion passed.');

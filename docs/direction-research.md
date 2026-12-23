@@ -1,0 +1,7 @@
+# Direction Desk second research pass
+
+Exploratory only: 18 fixed model/window/exit variants across SPY, QQQ and IWM; includes the prior opening-range benchmark, trend efficiency regime, sweep/reclaim, compression, cross-ETF alignment and matched-clock volume, ATR versus morning-range targets, 10:30/11:30/13:30/14:30 decision times. Data are five-minute OHLCV, not real signed order flow. The original six-model replay and live desk remain unchanged.
+
+Same eligible sessions per ticker (complete 9:30–15:30 bars); each model may abstain. Cross-market model needs both peers' completed decision-window data. The matched-volume model only accesses earlier dates. Conservative next-bar open fills with slippage, stop-first ambiguous candles, gap-aware stops, time exits, 3x cost stress, daily coverage and drawdown. Walk-forward selects one variant per ticker before each session using only earlier sessions; minimum eight simulated trades and positive cost-stressed return; no same-day tuning. Never rank a model solely by hit rate.
+
+The Dec 1 onward period has already been inspected and is **reused exploratory data**, not an untouched holdout. Ticker observations are correlated, not independent samples. No options premiums, historical news/GEX, live fills or calibrated probabilities. No execution. A candidate must pass new, prospectively frozen validation on a larger dataset before changing the live model. A local private JSON file of five-minute OHLCV may be supplied to the replay; never commit licensed data or API keys.
