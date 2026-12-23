@@ -21,3 +21,23 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run build
       - run: python3 scripts/credential_audit.py
+  private-deployment-smoke:
+    if: github.head_ref == 'fix/private-vercel-session'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify Vercel protects production UI and licensed feed APIs without cookies
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in / /robinhood-overnight /moonshot /api/robinhood-overnight /api/moonshot /api/market-radar; do
+            headers="$(mktemp)"
+            status="$(curl --silent --show-error --connect-timeout 8 --max-time 15 --output /dev/null --dump-header "$headers" --write-out '%{http_code}' "https://tradevi.vercel.app$path")"
+            echo "$path: HTTP $status (anonymous)"
+            case "$status" in
+              401|403) ;;
+              302|303|307|308) grep -Eiq '^location:[[:space:]]*https://vercel\.com/' "$headers" || { echo 'Unexpected redirect'; exit 1; } ;;
+              *) echo 'Expected Vercel authentication denial'; exit 1 ;;
+            esac
+            rm -f "$headers"
+          done
