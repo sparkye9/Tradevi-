@@ -36,9 +36,9 @@ async function current(symbol:string,date:string,now:number){
   return {bars:candles,source:'yahoo' as const,asOf:now-20*60000};
  }catch{return {bars:[] as Bar[],source:'unavailable' as const,asOf};}
 }
-async function scan(symbol:string){
+async function scan(symbol:string,includeHistory=true){
  const now=Date.now(),{ymd}=etWallClock(new Date(now));
- const [feed,hist]=await Promise.all([current(symbol,ymd,now),history(symbol,ymd)]);
+ const [feed,hist]=await Promise.all([current(symbol,ymd,now),includeHistory?history(symbol,ymd):Promise.resolve(null)]);
  const snap=deskSnapshot(feed.bars,ymd,now,feed.asOf,feed.source);
  return {symbol,date:ymd,model:DESK_MODEL,asOf:new Date(feed.asOf).toISOString(),...snap,history:hist?deskHistory(hist,ymd,snap.plan?.side??null):null,
   source:feed.source==='tradier'?'Tradier Time & Sales (5-minute bars)':feed.source==='yahoo'?'Yahoo Finance (delayed 5-minute bars)':'No market bars',feed:feed.source,execution:false};
@@ -47,15 +47,15 @@ export type MiddayReport=Awaited<ReturnType<typeof scan>>;
 const cache=new Map<string,{at:number;value:MiddayReport}>(),pending=new Map<string,Promise<MiddayReport>>();
 export async function GET(req:Request){
  const limited=rateLimit(req,'midday-forecast',{capacity:8,perMinute:6});if(limited)return limited;
- const symbol=(new URL(req.url).searchParams.get('symbol')??'SPY').toUpperCase();
+ const params=new URL(req.url).searchParams,symbol=(params.get('symbol')??'SPY').toUpperCase(),includeHistory=params.get('history')!=='0',key=symbol+':'+(includeHistory?'history':'snapshot');
  const headers={'Cache-Control':'private, no-store','Vercel-CDN-Cache-Control':'no-store'};
  if(!SYMBOLS.some(s=>s===symbol))return NextResponse.json({error:'Unsupported symbol'},{status:400,headers});
  try{
-  const hit=cache.get(symbol),now=Date.now(),date=etWallClock(new Date(now)).ymd,signalAt=etDaytimeMs(date,SIGNAL)+SETTLE_MS;
+  const hit=cache.get(key),now=Date.now(),date=etWallClock(new Date(now)).ymd,signalAt=etDaytimeMs(date,SIGNAL)+SETTLE_MS;
   // A pre-signal cached WAIT may not mask the first completed decision.
   if(hit&&now-hit.at<15000&&hit.value.date===date&&!(hit.at<signalAt&&now>=signalAt)&&!(hit.at<signalAt+5*60000-SETTLE_MS&&now>=signalAt+5*60000-SETTLE_MS))return NextResponse.json(hit.value,{headers});
-  let task=pending.get(symbol);
-  if(!task){task=scan(symbol).then(value=>{cache.set(symbol,{at:Date.now(),value});return value}).finally(()=>pending.delete(symbol));pending.set(symbol,task)}
+  let task=pending.get(key);
+  if(!task){task=scan(symbol,includeHistory).then(value=>{cache.set(key,{at:Date.now(),value});return value}).finally(()=>pending.delete(key));pending.set(key,task)}
   return NextResponse.json(await task,{headers});
  }catch{return NextResponse.json({error:'Market data unavailable — no forecast.'},{status:503,headers});}
 }
