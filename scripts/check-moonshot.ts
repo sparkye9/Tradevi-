@@ -81,7 +81,7 @@ assert.equal(moonFresh(early,quote,afterHours.getTime()),false,'reference quotes
 console.log('Reference-session research: recent timestamp, old/future rejection, overnight and no live entry checks passed.');
 
 import {parseFinnhubNews} from '../lib/finnhubNews';
-import {finnhubAccess} from '../lib/finnhubAccess';
+import {finnhubAccess,finnhubSetupMessage,privateVercelDeployment} from '../lib/finnhubAccess';
 import {robinhoodRow,ROBINHOOD_INDEX_OPTIONS,ROBINHOOD_WATCH,ROBINHOOD_SNAPSHOT_MS,ROBINHOOD_POLL_MS,ROBINHOOD_FRESH_MS} from '../lib/robinhoodOvernight';
 import type {TradierQuote} from '../lib/tradier';
 import {makeBoatsSnapshotReader} from '../lib/boatsSnapshotCache';
@@ -101,6 +101,16 @@ assert.equal(finnhubAccess('test',privateSecret,'wrong'),'invalid');
 assert.equal(finnhubAccess('test',null,privateSecret),'setup');
 assert.equal(finnhubAccess(null,privateSecret,privateSecret),'setup');
 assert.equal(finnhubAccess('test','short','short'),'setup');
+const protectedEnv={VERCEL:'1',VERCEL_ENV:'production',TRADEVI_PRIVATE_DEPLOYMENT:'vercel-authenticated'};
+assert.equal(privateVercelDeployment(protectedEnv),true);
+assert.equal(privateVercelDeployment({...protectedEnv,VERCEL_ENV:'preview'}),false);
+assert.equal(privateVercelDeployment({...protectedEnv,TRADEVI_PRIVATE_DEPLOYMENT:'true'}),false);
+assert.equal(privateVercelDeployment({...protectedEnv,VERCEL:undefined}),false);
+assert.equal(finnhubAccess('test',null,'',true),'active');
+assert.equal(finnhubAccess(null,null,'',true),'setup');
+assert.equal(finnhubAccess('test',null,'',false),'setup');
+assert.equal(finnhubSetupMessage('test',null,true),null);
+assert.match(finnhubSetupMessage(null,null,true)??'',/FINNHUB_API_KEY/);
 assert.deepEqual(ROBINHOOD_INDEX_OPTIONS,['XSP','SPX','VIX','RUT']);
 assert.ok(ROBINHOOD_WATCH.includes('QQQ'));
 const nite=new Date('2026-12-23T01:30:00Z'),qt='2026-12-22T21:00:00Z',freshTime=nite.toISOString();

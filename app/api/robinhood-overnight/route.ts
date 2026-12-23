@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {fetchTradierQuotes,getToken} from '@/lib/tradier';
 import {fetchBoatsSnapshots,tiingoKey,type BoatsSnapshot} from '@/lib/marketData/tiingo';
-import {finnhubAccess,type FinnhubAccessState} from '@/lib/finnhubAccess';
+import {finnhubAccess,privateVercelDeployment,type FinnhubAccessState} from '@/lib/finnhubAccess';
 import {makeBoatsSnapshotReader} from '@/lib/boatsSnapshotCache';
 import {rateLimit} from '@/lib/rateLimit';
 import {marketSchedule} from '@/lib/overnightSession';
@@ -21,17 +21,17 @@ async function scan(key:string|null){
   detail:'Curated research universe, not the current Robinhood entitlement list. Verify 24 Hour Market for each stock. Stock and ETF options are not overnight instruments. No order placement or executable recommendation; minute-bar structure is not checked.'};
 }
 type ScanReport=Awaited<ReturnType<typeof scan>>;
-export type RobinhoodReport=ScanReport&{privateAccess:FinnhubAccessState;accessMessage:string|null};
+export type RobinhoodReport=ScanReport&{siteProtected:boolean;privateAccess:FinnhubAccessState;accessMessage:string|null};
 const reports=new Map<string,{at:number;value:ScanReport}>(),tasks=new Map<string,Promise<ScanReport>>();
 export async function GET(req:Request){
  const limited=rateLimit(req,'robinhood-overnight',{capacity:4,perMinute:3});if(limited)return limited;
  const headers={'Cache-Control':'private, no-store','Vercel-CDN-Cache-Control':'no-store','Vary':'X-Moonshot-Access'};
- const key=tiingoKey(),secret=process.env.MOONSHOT_PRIVATE_ACCESS_KEY?.trim();
- const privateAccess=finnhubAccess(key,secret,req.headers.get('X-Moonshot-Access')??'');
+ const key=tiingoKey(),secret=process.env.MOONSHOT_PRIVATE_ACCESS_KEY?.trim(),siteProtected=privateVercelDeployment();
+ const privateAccess=finnhubAccess(key,secret,req.headers.get('X-Moonshot-Access')??'',siteProtected);
  const enabled=privateAccess==='active',scope=enabled?'private':'public';
- const accessMessage=!key?'TIINGO_API_KEY is not configured in Production.':!secret||secret.length<20||secret.length>512?'Set MOONSHOT_PRIVATE_ACCESS_KEY (20–512 characters) in Vercel Production and redeploy.':privateAccess==='invalid'?'Incorrect private access key.':privateAccess==='locked'?'Unlock your private BOATS feed with your Moonshot access key.':null;
+ const accessMessage=!key?'TIINGO_API_KEY is not configured in Production.':siteProtected?null:!secret||secret.length<20||secret.length>512?'Set MOONSHOT_PRIVATE_ACCESS_KEY (20–512 characters) in Vercel Production and redeploy.':privateAccess==='invalid'?'Incorrect private access key.':privateAccess==='locked'?'Unlock your private BOATS feed with your Moonshot access key.':null;
  const schedule=marketSchedule(new Date()),report=reports.get(scope);
- const respond=(value:ScanReport)=>NextResponse.json({...value,privateAccess,accessMessage},{headers});
+ const respond=(value:ScanReport)=>NextResponse.json({...value,privateAccess,accessMessage,siteProtected},{headers});
  if(report&&Date.now()-report.at<10000&&report.value.schedule.robinhoodStock===schedule.robinhoodStock&&report.value.schedule.indexOptions===schedule.indexOptions)return respond(report.value);
  try{
   let task=tasks.get(scope);

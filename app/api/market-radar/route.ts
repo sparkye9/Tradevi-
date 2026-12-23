@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {fetchFinvizPublicScreener} from '@/lib/finviz-public';
 import {fetchTradierQuotes,getToken,tradierGet} from '@/lib/tradier';
-import {finnhubAccess,finnhubSetupMessage} from '@/lib/finnhubAccess';
+import {finnhubAccess,finnhubSetupMessage,privateVercelDeployment} from '@/lib/finnhubAccess';
 import {readRadarNews,readTickerRadarNews} from '@/lib/radarNewsSource';
 import {calloutSession,inCalloutSession} from '@/lib/overnightSession';
 import {etWallClock} from '@/lib/marketData/session';
@@ -69,13 +69,13 @@ const cache=new Map<string,{at:number;report:Report}>(),tasks=new Map<string,Pro
 export async function GET(request:Request){
  const limited=rateLimit(request,'market-radar',{capacity:3,perMinute:2});if(limited)return limited;
  const headers={'Cache-Control':'private, no-store','Vercel-CDN-Cache-Control':'no-store','Vary':'X-Moonshot-Access'};
- const key=process.env.FINNHUB_API_KEY?.trim(),secret=process.env.MOONSHOT_PRIVATE_ACCESS_KEY?.trim();
- const privateNews=finnhubAccess(key,secret,request.headers.get('X-Moonshot-Access')??''),newsSetup=finnhubSetupMessage(key,secret);
+ const key=process.env.FINNHUB_API_KEY?.trim(),secret=process.env.MOONSHOT_PRIVATE_ACCESS_KEY?.trim(),siteProtected=privateVercelDeployment();
+ const privateNews=finnhubAccess(key,secret,request.headers.get('X-Moonshot-Access')??'',siteProtected),newsSetup=finnhubSetupMessage(key,secret,siteProtected);
  const enabled=privateNews==='active',scope=enabled?'private':'public',hit=cache.get(scope);
- if(hit&&Date.now()-hit.at<60000)return NextResponse.json({...hit.report,privateNews,newsSetup},{headers});
+ if(hit&&Date.now()-hit.at<60000)return NextResponse.json({...hit.report,privateNews,newsSetup,siteProtected},{headers});
  try{
   let task=tasks.get(scope);
   if(!task){task=scan(enabled?key!:null).then(report=>{cache.set(scope,{at:Date.now(),report});return report;}).finally(()=>tasks.delete(scope));tasks.set(scope,task);}
-  return NextResponse.json({...await task,privateNews,newsSetup},{headers});
+  return NextResponse.json({...await task,privateNews,newsSetup,siteProtected},{headers});
  }catch{return NextResponse.json({error:'Market radar provider request failed'},{status:503});}
 }
