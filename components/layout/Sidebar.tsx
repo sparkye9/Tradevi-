@@ -8,6 +8,7 @@ const items = [
   { href:'/calls', label:'Calls', short:'Calls', icon:TrendingUp, paths:[] },
   { href:'/puts', label:'Puts', short:'Puts', icon:TrendingDown, paths:[] },
   { href:'/moonshot', label:'Moonshot Radar', short:'Moonshot', icon:Rocket, paths:[] },
+  { href:'/midday', label:'11:30 Forecast', short:'11:30', icon:Timer, paths:[] },
   { href:'/power-hour', label:'Power Hour', short:'Power', icon:Timer, paths:[] },
   { href:'/overnight-swing', label:'Overnight Swing', short:'Night', icon:Moon, paths:[] },
   { href:'/crash-intelligence', label:'Crash', short:'Crash', icon:ShieldAlert, paths:['/put-hunter','/crash-setups','/crash-guide','/crash-simulator','/small-account'] },
@@ -16,7 +17,7 @@ const items = [
 export default function Sidebar({mobile=false}:{mobile?:boolean}) {
   const path=usePathname();
   const active=(item:typeof items[number])=>path===item.href||item.paths.includes(path);
-  if(mobile)return <nav aria-label="Primary navigation" className="fixed bottom-0 inset-x-0 z-40 md:hidden grid grid-cols-8 bg-[#080A10]/95 backdrop-blur-lg border-t border-tv-border pb-[env(safe-area-inset-bottom)]">
+  if(mobile)return <nav aria-label="Primary navigation" className="fixed bottom-0 inset-x-0 z-40 md:hidden grid grid-cols-9 bg-[#080A10]/95 backdrop-blur-lg border-t border-tv-border pb-[env(safe-area-inset-bottom)]">
     {items.map(item=><Link key={item.href} href={item.href} aria-current={active(item)?'page':undefined} className={'flex min-w-0 min-h-[60px] flex-col items-center justify-center gap-1.5 px-0.5 py-2 text-[9px] sm:text-[10px] font-medium '+(active(item)?'text-tv-purple bg-tv-purple/10 border-t-2 border-tv-purple':'text-gray-400 border-t-2 border-transparent')}><item.icon size={19} aria-hidden="true"/><span className="truncate max-w-full">{item.short}</span></Link>)}
   </nav>;
   return <aside className="sticky top-0 h-screen overflow-y-auto w-52 shrink-0 bg-[#080A10] border-r border-tv-border flex flex-col p-4">

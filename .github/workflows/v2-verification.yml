@@ -41,3 +41,19 @@ jobs:
             esac
             rm -f "$headers"
           done
+  midday-model-replay:
+    if: github.head_ref == 'feature/midday-direction-desk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Compare six fixed models on available historical ETF bars
+        run: npx tsx scripts/replay-midday-models.ts
+      - name: Compare 18 additional direction variants and chronological model selection
+        run: npx tsx scripts/replay-direction-research.ts
