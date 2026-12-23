@@ -9,31 +9,37 @@ import type { PlanBar } from '@/lib/tradePlan';
 const BASE = 'https://api.tiingo.com';
 
 /**
- * Free Tiingo plan: 50 requests/hour, 1,000/day. The overnight scan makes 4
- * requests every 6 minutes (40/hour). These guards keep a bug, a cold-start
- * burst or a bad key from spending the allowance:
- *  - hard cap of HOURLY_BUDGET requests per clock hour (per server instance);
+ * BOATS is a paid entitlement. Keep the existing conservative 45/hour bar
+ * budget and a separate 180/hour snapshot allowance per server instance.
+ * This permits one batched quote request every 20 seconds without starving
+ * the four-symbol overnight bar scanner. Provider limits still apply.
  *  - after a 401/403/429, no Tiingo calls for PAUSE_MS.
  */
 export const HOURLY_BUDGET = 45;
+export const SNAPSHOT_HOURLY_BUDGET = 180;
 /** Overnight scan: 4 tickers every 6 minutes — at most 10 scans (40 requests) in any clock hour. */
 export const TIINGO_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'IBIT'];
 export const TIINGO_REFRESH_S = 360;
 export const PAUSE_MS = 30 * 60_000;
-let budget = { hour: -1, used: 0 };
+let budget = { hour: -1, used: 0, snapshots: 0 };
 let paused: { until: number; reason: string } | null = null;
 
 export function resetTiingoGuards() {
-  budget = { hour: -1, used: 0 };
+  budget = { hour: -1, used: 0, snapshots: 0 };
   paused = null;
 }
 
 /** Takes one request from the hourly budget; null when allowed, else the reason. */
-function spend(nowMs: number): string | null {
+function spend(nowMs: number, kind: 'bar'|'snapshot' = 'bar'): string | null {
   if (paused && nowMs < paused.until) return paused.reason;
   paused = null;
   const hour = Math.floor(nowMs / 3_600_000);
-  if (budget.hour !== hour) budget = { hour, used: 0 };
+  if (budget.hour !== hour) budget = { hour, used: 0, snapshots: 0 };
+  if (kind === 'snapshot') {
+    if (budget.snapshots >= SNAPSHOT_HOURLY_BUDGET) return 'BOATS snapshot budget used — wait until the next hour.';
+    budget.snapshots++;
+    return null;
+  }
   if (budget.used >= HOURLY_BUDGET) return 'Tiingo hourly request budget used — overnight scanning resumes at the top of the hour.';
   budget.used += 1;
   return null;
@@ -165,7 +171,7 @@ export async function tiingoGetJson(
   nowMs = Date.now(),
 ): Promise<{ json: unknown; error: null; status: number } | { json: null; error: string; status: number | null }> {
   if (!path.startsWith('/boats/')) return {json:null,error:'TIINGO_API_KEY is reserved for BOATS; non-BOATS request blocked.',status:null};
-  const blocked = spend(nowMs);
+  const blocked = spend(nowMs, 'snapshot');
   if (blocked) return { json: null, error: blocked, status: null };
   try {
     const res = await fetch(BASE + path, {
@@ -199,6 +205,9 @@ export interface BoatsSnapshot {
   prevClose: number | null;
   prevDate: string | null;
   volume: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
 }
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
@@ -217,6 +226,9 @@ export function parseBoatsSnapshots(json: unknown): BoatsSnapshot[] {
       prevClose: num(r.prevClose),
       prevDate: str(r.prevDate),
       volume: num(r.volume),
+      open: num(r.open),
+      high: num(r.high),
+      low: num(r.low),
     }));
 }
 

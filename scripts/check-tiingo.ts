@@ -6,7 +6,7 @@
  */
 import { SCAN_PAUSE_MESSAGE, scanPaused } from '../lib/scanHours';
 import { boatsCalloutSession, calloutSession, inCalloutSession } from '../lib/overnightSession';
-import { HOURLY_BUDGET, PAUSE_MS, TIINGO_REFRESH_S, TIINGO_SYMBOLS, addDays, fetchTiingoOvernightBars, tiingoBarsUrl, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey, tiingoGetJson, fetchBoatsSnapshots } from '../lib/marketData/tiingo';
+import { HOURLY_BUDGET, SNAPSHOT_HOURLY_BUDGET, PAUSE_MS, TIINGO_REFRESH_S, TIINGO_SYMBOLS, addDays, fetchTiingoOvernightBars, tiingoBarsUrl, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey, tiingoGetJson, fetchBoatsSnapshots } from '../lib/marketData/tiingo';
 
 import {readRadarNews,readTickerRadarNews} from '../lib/radarNewsSource';
 import {finnhubSetupMessage} from '../lib/finnhubAccess';
@@ -102,7 +102,7 @@ async function main() {
   globalThis.fetch = counting(200, JSON.stringify(rows));
   for (let i = 0; i < 60; i++) await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H + i * 1000);
   check(`never more than ${HOURLY_BUDGET} requests in one clock hour`, calls === HOURLY_BUDGET, calls);
-  check('budget under the 50/hour free limit', HOURLY_BUDGET < 50);
+  check('existing minute-bar budget remains 45/hour', HOURLY_BUDGET === 45);
   const over = await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H + 59 * 60_000);
   check('over budget → no bars + reason, no request', over.bars.length === 0 && /budget/.test(over.error ?? '') && calls === HOURLY_BUDGET);
   const next = await fetchTiingoOvernightBars('SPY', '2026-12-08', 'k', H + 60 * 60_000);
@@ -138,6 +138,17 @@ async function main() {
   check('a 5xx does not pause (transient)', calls === 2);
   resetTiingoGuards();
   globalThis.fetch = realFetch;
+
+  // Batched quote requests have a distinct budget: frequent snapshots cannot starve bars.
+  resetTiingoGuards();
+  calls=0;globalThis.fetch=counting(200,JSON.stringify([{ticker:'spy',last:600}]));
+  for(let i=0;i<SNAPSHOT_HOURLY_BUDGET;i++)await fetchBoatsSnapshots(['SPY','QQQ'],'boats-key',H+i);
+  const exhausted=await fetchBoatsSnapshots(['SPY'],'boats-key',H+SNAPSHOT_HOURLY_BUDGET);
+  check('snapshot hourly cap enforced',calls===SNAPSHOT_HOURLY_BUDGET&&!!exhausted.error);
+  globalThis.fetch=counting(200,JSON.stringify(rows));
+  const separateBars=await fetchTiingoOvernightBars('SPY','2026-12-08','boats-key',H+1000);
+  check('snapshot saturation does not consume the minute-bar budget',separateBars.error===null&&calls===SNAPSHOT_HOURLY_BUDGET+1);
+  resetTiingoGuards();globalThis.fetch=realFetch;
 
   // News errors must never spend or pause the BOATS request budget.
   resetTiingoGuards();

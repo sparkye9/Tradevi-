@@ -82,8 +82,9 @@ console.log('Reference-session research: recent timestamp, old/future rejection,
 
 import {parseFinnhubNews} from '../lib/finnhubNews';
 import {finnhubAccess} from '../lib/finnhubAccess';
-import {robinhoodRow,ROBINHOOD_INDEX_OPTIONS,ROBINHOOD_WATCH} from '../lib/robinhoodOvernight';
+import {robinhoodRow,ROBINHOOD_INDEX_OPTIONS,ROBINHOOD_WATCH,ROBINHOOD_SNAPSHOT_MS,ROBINHOOD_POLL_MS,ROBINHOOD_FRESH_MS} from '../lib/robinhoodOvernight';
 import type {TradierQuote} from '../lib/tradier';
+import {makeBoatsSnapshotReader} from '../lib/boatsSnapshotCache';
 import type {BoatsSnapshot} from '../lib/marketData/tiingo';
 const nh={headline:'RKLB announces contract',url:'https://example.test/contract',datetime:ms/1000,related:'RKLB,ACHR',source:'Test'};
 assert.deepEqual(parseFinnhubNews([nh,nh],ms).map(x=>x.symbol),['RKLB','ACHR']);
@@ -112,3 +113,32 @@ assert.equal(robinhoodRow('SOFI',underlying,{...snap,ask:21},nite).status,'WIDE 
 assert.equal(robinhoodRow('SOFI',{...underlying,quoteTime:'2026-12-18T21:00:00Z'},undefined,nite).reference,null);
 assert.equal(robinhoodRow('SOFI',underlying,snap,new Date('2026-12-22T22:30:00Z')).atsLast,null);
 console.log('Finnhub parsing, access guard, Robinhood session and fresh quote gates passed.');
+
+assert.ok(ROBINHOOD_SNAPSHOT_MS<ROBINHOOD_POLL_MS&&ROBINHOOD_POLL_MS<ROBINHOOD_FRESH_MS);
+const staleRow=robinhoodRow('SOFI',underlying,snap,new Date(nite.getTime()+61000));
+assert.equal(staleRow.observedLast,20.2);
+assert.equal(staleRow.observedLastTime,freshTime);
+assert.equal(staleRow.status,'WAIT');
+const quoteOnly=robinhoodRow('SOFI',underlying,{...snap,lastSaleTimestamp:new Date(nite.getTime()-70000).toISOString()},nite);
+assert.equal(quoteOnly.status,'QUOTE ONLY');
+assert.equal(quoteOnly.observedAsk,20.21);
+assert.equal(quoteOnly.atsLast,null);
+const prior=robinhoodRow('SOFI',underlying,{...snap,lastSaleTimestamp:'2026-12-22T01:30:00Z',quoteTimestamp:'2026-12-22T01:30:00Z'},nite);
+assert.equal(prior.observedLast,null);
+assert.equal(prior.observedBid,null);
+const range=robinhoodRow('SOFI',underlying,{...snap,open:20,high:20.3,low:19.8},nite);
+assert.equal(range.atsHigh,20.3);
+assert.ok(Math.abs(range.sessionMove!-1)<1e-8);
+async function checkSnapshotCache(){
+ let clock=Date.now(),calls=0,fail=false;
+ const reader=makeBoatsSnapshotReader(async()=>{calls++;return fail?{snapshots:[],error:'unavailable'}:{snapshots:[snap],error:null}},()=>clock);
+ const [first,shared]=await Promise.all([reader(clock,'test'),reader(clock,'test')]);
+ assert.equal(calls,1);assert.equal(first.at,shared.at);
+ clock+=19000;await reader(clock,'test');assert.equal(calls,1);
+ clock+=11000;const refreshed=await reader(clock,'test');assert.equal(calls,2);assert.equal(refreshed.at,clock);
+ clock+=30000;fail=true;const failed=await reader(clock,'test');assert.equal(calls,3);assert.equal(failed.at,refreshed.at);assert.equal(failed.snapshots[0].lastSaleTimestamp,freshTime);
+ clock+=30000;await reader(clock,'test');assert.equal(calls,3);
+ clock+=31000;fail=false;const recovered=await reader(clock,'test');assert.equal(calls,4);assert.equal(recovered.error,null);
+ console.log('BOATS snapshot cadence, original timestamps, stale-data retention and coalescing passed.');
+}
+void checkSnapshotCache().catch(e=>{console.error(e);process.exitCode=1});

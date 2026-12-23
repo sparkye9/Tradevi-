@@ -26,7 +26,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const SCAN_TTL_MS = 60_000;
-/** Overnight snapshots share the Tiingo free-plan budget (50/hour) with the 8 PM–midnight scanner — refresh at most every 10 minutes. */
+/** Overnight swing monitor retains its conservative 10-minute snapshot cadence; BOATS snapshots have a separate local allowance from minute bars. */
 const MONITOR_TTL_MS = 10 * 60_000;
 
 const scanCache = new Map<string, { at: number; report: SwingReport }>();
@@ -119,7 +119,7 @@ async function monitor(request: Request, sp: URLSearchParams) {
       const r = await fetchBoatsSnapshots(syms, key, now.getTime());
       snapCache = { at: Date.now(), key: ck, snaps: r.snapshots, error: r.error };
     }
-    providers.push({ provider: 'Tiingo BOATS', state: snapCache.error ? (/limit|budget/i.test(snapCache.error) ? 'Rate limited' : /key/i.test(snapCache.error) ? 'Unauthorized' : 'Disconnected') : 'Connected', detail: snapCache.error ?? `One snapshot request for ${syms.length} symbol(s); refreshed at most every ${MONITOR_TTL_MS / 60000} min (free-plan budget).` });
+    providers.push({ provider: 'Tiingo BOATS', state: snapCache.error ? (/limit|budget/i.test(snapCache.error) ? 'Rate limited' : /key/i.test(snapCache.error) ? 'Unauthorized' : 'Disconnected') : 'Connected', detail: snapCache.error ?? `One snapshot request for ${syms.length} symbol(s); refreshed at most every ${MONITOR_TTL_MS / 60000} min (monitor request cap).` });
     for (const s of syms) {
       const x = snapCache.snaps.find((v) => v.ticker === s);
       prints[s] = x?.last && x.lastSaleTimestamp ? { price: x.last, time: new Date(x.lastSaleTimestamp).toISOString(), source: 'Tiingo BOATS (Blue Ocean ATS last sale)', bid: x.bid, ask: x.ask } : null;
