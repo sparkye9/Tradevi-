@@ -24,7 +24,8 @@ export function relevantTickerHeadline(title:string,symbol:string,name?:string|n
 }
 let cache=new Map<string,{at:number;news:RadarNews|null;error:string|null}>();
 export async function tickerNewsFallback(symbol:string,name:string|null|undefined,now:number,signal:AbortSignal){
- const hit=cache.get(symbol);if(hit&&now-hit.at<900000)return hit;
+ const cacheKey=JSON.stringify([symbol,name??'']);
+ const hit=cache.get(cacheKey);if(hit&&now-hit.at<900000)return hit;
  let v:{at:number;news:RadarNews|null;error:string|null};
  try{
   const r=await fetch('https://feeds.finance.yahoo.com/rss/2.0/headline?s='+encodeURIComponent(symbol)+'&region=US&lang=en-US',{signal,cache:'no-store'});
@@ -32,5 +33,5 @@ export async function tickerNewsFallback(symbol:string,name:string|null|undefine
   const xml=await r.text();if(!/<rss(?:\s|>)/i.test(xml))throw Error('Unrecognized RSS response');
   v={at:now,news:parseTickerRss(xml,symbol,now).find(n=>relevantTickerHeadline(n.title,symbol,name))??null,error:null};
  }catch(e){v={at:now,news:null,error:'Yahoo ticker RSS unavailable: '+(e instanceof Error?e.message:'request failed')};}
- if(cache.size>500)cache.clear();cache.set(symbol,v);return v;
+ if(cache.size>500)cache.clear();cache.set(cacheKey,v);return v;
 }

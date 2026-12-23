@@ -6,7 +6,10 @@
  */
 import { SCAN_PAUSE_MESSAGE, scanPaused } from '../lib/scanHours';
 import { boatsCalloutSession, calloutSession, inCalloutSession } from '../lib/overnightSession';
-import { HOURLY_BUDGET, PAUSE_MS, TIINGO_REFRESH_S, TIINGO_SYMBOLS, addDays, fetchTiingoOvernightBars, tiingoBarsUrl, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey } from '../lib/marketData/tiingo';
+import { HOURLY_BUDGET, PAUSE_MS, TIINGO_REFRESH_S, TIINGO_SYMBOLS, addDays, fetchTiingoOvernightBars, tiingoBarsUrl, parseTiingoBars, resetTiingoGuards, tiingoErrorText, tiingoKey, tiingoGetJson, fetchBoatsSnapshots } from '../lib/marketData/tiingo';
+
+import {readRadarNews,readTickerRadarNews} from '../lib/radarNewsSource';
+import {finnhubSetupMessage} from '../lib/finnhubAccess';
 
 let failed = 0;
 function check(name: string, cond: boolean, extra?: unknown) {
@@ -135,6 +138,32 @@ async function main() {
   check('a 5xx does not pause (transient)', calls === 2);
   resetTiingoGuards();
   globalThis.fetch = realFetch;
+
+  // News errors must never spend or pause the BOATS request budget.
+  resetTiingoGuards();
+  const seenProviders: {url:string;auth:string|null;finn:string|null}[]=[];
+  const stamp=Date.now();
+  globalThis.fetch=(async (url:RequestInfo|URL,init?:RequestInit)=>{
+    const u=String(url),h=new Headers(init?.headers);
+    seenProviders.push({url:u,auth:h.get('Authorization'),finn:h.get('X-Finnhub-Token')});
+    if(u.startsWith('https://finnhub.io/'))return new Response('{}',{status:401});
+    if(u.startsWith('https://feeds.finance.yahoo.com/'))return new Response('<rss><channel><item><title>RKLB announces contract</title><link>https://example.test/story</link><pubDate>'+new Date(stamp-60000).toUTCString()+'</pubDate></item></channel></rss>');
+    return new Response(JSON.stringify([{ticker:'spy',last:600,bidPrice:599.99,askPrice:600.01,lastSaleTimestamp:new Date(stamp).toISOString(),quoteTimestamp:new Date(stamp).toISOString()}]));
+  }) as typeof fetch;
+  const publicNews=await readRadarNews(new Date(stamp),null);
+  check('public headline scan cannot call licensed providers',publicNews.rows.length===0&&seenProviders.length===0);
+  const invalidNews=await tiingoGetJson('/tiingo/news?limit=100','boats-only',stamp);
+  const invalidCrypto=await tiingoGetJson('/tiingo/crypto/prices','boats-only',stamp);
+  check('non-BOATS paths blocked before request / quota',!!invalidNews.error&&!!invalidCrypto.error&&seenProviders.length===0);
+  const rejectedNews=await readRadarNews(new Date(stamp),'finn-only');
+  check('Finnhub handles news errors using only Finnhub token',!!rejectedNews.error&&seenProviders[0]?.finn==='finn-only'&&seenProviders[0]?.auth===null);
+  const backup=await readTickerRadarNews('RKLB',null,stamp,AbortSignal.timeout(4000),null);
+  check('public ticker fallback uses no private credentials',backup.news?.symbol==='RKLB'&&seenProviders[1]?.finn===null&&seenProviders[1]?.auth===null);
+  const boats=await fetchBoatsSnapshots(['SPY'],'boats-only',stamp);
+  check('BOATS snapshots still succeed immediately after Finnhub 401',boats.error===null&&boats.snapshots[0]?.last===600&&seenProviders[2]?.auth==='Token boats-only'&&seenProviders[2]?.finn===null);
+  check('missing config diagnostics identify variable but not value',finnhubSetupMessage(null,'secret')?.includes('FINNHUB_API_KEY')===true&&finnhubSetupMessage('finn-only','short')?.includes('MOONSHOT_PRIVATE_ACCESS_KEY')===true&&finnhubSetupMessage('finn-only','valid-private-secret-1234')===null);
+  resetTiingoGuards();
+  globalThis.fetch=realFetch;
 
   // ── 8 PM start with BOATS (ET = UTC-5 in December) ──
   const bs = (iso: string) => boatsCalloutSession(new Date(iso));

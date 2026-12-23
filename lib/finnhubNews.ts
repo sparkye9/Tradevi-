@@ -1,4 +1,4 @@
-/** Finnhub REST news, used only by authenticated personal Moonshot requests. */
+/** Finnhub REST news, used only by authenticated personal research requests. */
 import {radarSymbol,type RadarNews} from './marketRadar';
 const API='https://finnhub.io/api/v1';
 type NewsResult={at:number;rows:RadarNews[];error:string|null};
