@@ -44,7 +44,7 @@ const count=(k:string)=>{totals[k]=(totals[k]??0)+1;};
 const only=process.env.ONLY?.split(',');
 function suite(name:string,f:(i:number)=>void){
  if(only&&!only.includes(name))return;
- x=(seed+name.split('').reduce((a,c)=>Math.imul(a,31)+c.charCodeAt(),0))>>>0;
+ x=(seed+name.split('').reduce((a,c)=>Math.imul(a,31)+c.charCodeAt(0),0))>>>0;
  let pass=0;const fail:Record<string,{count:number,examples:number[]}>={};const t=Date.now();
  for(let i=0;i<N;i++){try{f(i);pass++}catch(e){const msg=e instanceof Error?e.message:String(e);const k=fail[msg]??{count:0,examples:[]};k.count++;if(k.examples.length<4)k.examples.push(i);fail[msg]=k;}}
  const r={name,cases:N,pass,fail:N-pass,failures:fail,seconds:Math.round((Date.now()-t)/100)/10};results.push(r);console.log(JSON.stringify(r));if(process.env.OUT)writeFileSync(process.env.OUT,JSON.stringify({seed,results,totals},null,2));

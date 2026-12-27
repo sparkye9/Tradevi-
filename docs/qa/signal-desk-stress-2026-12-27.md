@@ -51,3 +51,5 @@ Seed: 20261227; 10,000 scenarios per suite; 160,000 per version (320,000 across 
 `npm run test:stress` (default 10,000 per suite). To persist JSON: `OUT=/tmp/tradevi-stress.json npm run test:stress`. Set `SEED` for a new deterministic seed; `CASES` for smoke testing; `ONLY` for comma-separated suite names.
 
 The retreat rule is a deliberately stricter Command policy, not a statistical discovery. Synthetic regressions do not establish trade profitability. Keep the 11:30 research restrictions and overnight swing research-only policy. The six midpoint models and 18 research variants are rotated within the 10,000 forecast scenarios, not 10,000 per variant.
+
+Independent seed 927539: 1,000 cases per suite (16,000 total), all passed; same fault classes, new randomized values and paths.
