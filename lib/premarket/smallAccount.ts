@@ -54,15 +54,16 @@ export function screenOption(q: OptionQuote, cfg: SmallAccountConfig, etMins: nu
   const spreadPct = mid > 0 ? spread / mid : null;
   const costUsd = q.ask * 100 + cfg.feePerContract;
   const cap = Math.min(cfg.maxRiskUsd, cfg.balance);
-  if (!(q.ask > 0)) reasons.push('No ask quote');
+  if (!Number.isFinite(q.ask) || !(q.ask > 0)) reasons.push('No ask quote');
   if (costUsd > cap) reasons.push(`Unaffordable: $${costUsd.toFixed(2)} per contract > $${cap.toFixed(2)} max`);
-  if (!(q.bid > 0)) reasons.push('No bid — you may not be able to sell it');
+  if (!Number.isFinite(q.bid) || !(q.bid > 0)) reasons.push('No bid — you may not be able to sell it');
+  else if (q.ask < q.bid) reasons.push('Crossed market (ask below bid)');
   else if (spread > Math.max(cfg.minSpreadUsd, cfg.maxSpreadPct * mid)) reasons.push(`Wide spread: $${spread.toFixed(2)} (${spreadPct != null ? Math.round(spreadPct * 100) : '?'}% of mid)`);
-  if (q.openInterest < cfg.minOpenInterest) reasons.push(`Illiquid: open interest ${q.openInterest} < ${cfg.minOpenInterest}`);
-  if (q.volume < cfg.minVolume) reasons.push(`Illiquid: volume ${q.volume} < ${cfg.minVolume}`);
-  if (q.delta == null) reasons.push('No delta — cannot rule out far OTM');
+  if (!Number.isFinite(q.openInterest) || q.openInterest < cfg.minOpenInterest) reasons.push(`Illiquid: open interest ${q.openInterest} < ${cfg.minOpenInterest}`);
+  if (!Number.isFinite(q.volume) || q.volume < cfg.minVolume) reasons.push(`Illiquid: volume ${q.volume} < ${cfg.minVolume}`);
+  if (q.delta == null || !Number.isFinite(q.delta) || (q.type === 'call' ? q.delta <= 0 : q.delta >= 0)) reasons.push('No delta — cannot rule out far OTM');
   else if (Math.abs(q.delta) < cfg.minAbsDelta) reasons.push(`Far OTM: |delta| ${Math.abs(q.delta).toFixed(2)} < ${cfg.minAbsDelta} — cheap because it is unlikely to pay`);
-  if (q.dte > cfg.maxDte) reasons.push(`Expires in ${q.dte} days (> ${cfg.maxDte})`);
+  if (!Number.isInteger(q.dte) || q.dte < 0 || q.dte > cfg.maxDte) reasons.push(`Expires in ${q.dte} days (> ${cfg.maxDte})`);
   return {
     ...q, mid, spread, spreadPct, costUsd, ok: reasons.length === 0, reasons,
     tradable: premarketOptionsEligible(q.underlying, etMins) ? 'pre-market (check broker)' : 'opening bell only',
@@ -82,3 +83,4 @@ export function shareSizing(price: number, stop: number, cfg: SmallAccountConfig
     note: shares === 0 ? (byCash === 0 ? `One share costs $${price.toFixed(2)} — more than the $${cfg.balance} balance (fractional shares may be possible at some brokers, often not in extended hours).` : 'Risk per share is above the max risk.') : '',
   };
 }
+

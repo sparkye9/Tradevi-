@@ -112,21 +112,21 @@ export function evaluateContract(
   if (o.expiration_date <= ctx.exitDate) return { reject: 'expires on/before the planned exit day' };
   if (dte < r.minDte || dte > r.maxDte) return { reject: `outside ${r.minDte}–${r.maxDte} DTE` };
   const bid = o.bid, ask = o.ask;
-  if (!(typeof bid === 'number' && typeof ask === 'number')) return { reject: 'missing bid/ask' };
+  if (!(typeof bid === 'number' && Number.isFinite(bid) && typeof ask === 'number' && Number.isFinite(ask))) return { reject: 'missing bid/ask' };
   if (!(bid > 0)) return { reject: 'no bid (one-sided market)' };
   if (ask < bid) return { reject: 'crossed market' };
   const bt = o.bid_date, at = o.ask_date;
-  if (!(typeof bt === 'number' && bt > 0 && typeof at === 'number' && at > 0)) return { reject: 'missing quote timestamp' };
+  if (!(typeof bt === 'number' && Number.isFinite(bt) && bt > 0 && typeof at === 'number' && Number.isFinite(at) && at > 0)) return { reject: 'missing quote timestamp' };
   if (Math.max(bt, at) > ctx.now.getTime() + 5000) return { reject: 'future quote timestamp' };
   const age = (ctx.now.getTime() - Math.min(bt, at)) / 1000;
   if (age > r.maxQuoteAgeSec) return { reject: `stale quote (> ${r.maxQuoteAgeSec}s)` };
   const delta = o.greeks?.delta;
-  if (typeof delta !== 'number') return { reject: 'missing delta' };
+  if (typeof delta !== 'number' || !Number.isFinite(delta) || (side === 'call' ? delta <= 0 : delta >= 0)) return { reject: 'missing delta' };
   const ad = Math.abs(delta);
   if (ad < r.minDelta) return { reject: `|delta| < ${r.minDelta}` };
   if (ad > r.maxDelta) return { reject: `|delta| > ${r.maxDelta}` };
-  if (typeof o.volume !== 'number') return { reject: 'missing volume' };
-  if (typeof o.open_interest !== 'number') return { reject: 'missing open interest' };
+  if (typeof o.volume !== 'number' || !Number.isFinite(o.volume)) return { reject: 'missing volume' };
+  if (typeof o.open_interest !== 'number' || !Number.isFinite(o.open_interest)) return { reject: 'missing open interest' };
   if (o.volume < r.minVolume) return { reject: `volume < ${r.minVolume}` };
   if (o.open_interest < r.minOpenInterest) return { reject: `open interest < ${r.minOpenInterest}` };
   const spread = round2(ask - bid);
@@ -256,3 +256,4 @@ export function scenarios(c: ContractCandidate, spot: number, now: Date, exitDat
   // bull/bear are the underlying's direction; for a put the "bear" case is the favourable one.
   return [mk('bear', 1), mk('neutral', 0), mk('bull', 1)];
 }
+

@@ -49,19 +49,19 @@ export const OVERNIGHT_MAX_AGE_SEC = 15 * 60;
 
 export function monitorPosition(pos: RecordedPosition, print: UnderlyingPrint | null, now: Date): MonitorResult {
   const notes: string[] = [];
-  if (!print || !(print.price > 0)) return { status: 'NO DATA', underlying: null, underlyingTime: null, ageSec: null, changeFromEntryPct: null, distanceToInvalidationPct: null, theoretical: null, notes: ['No overnight print for this underlying.'] };
+  if (!print || !Number.isFinite(print.price) || !(print.price > 0)) return { status: 'NO DATA', underlying: null, underlyingTime: null, ageSec: null, changeFromEntryPct: null, distanceToInvalidationPct: null, theoretical: null, notes: ['No overnight print for this underlying.'] };
   const ageSec = Math.round((now.getTime() - Date.parse(print.time)) / 1000);
   const up = pos.side === 'call' ? 1 : -1;
   const p = print.price;
   const invalid = up === 1 ? p <= pos.invalidation : p >= pos.invalidation;
   const hit = pos.target !== null && (up === 1 ? p >= pos.target : p <= pos.target);
   let status: ThesisStatus = invalid ? 'INVALIDATED' : hit ? 'TARGET REACHED' : 'INTACT';
-  if (!(ageSec <= OVERNIGHT_MAX_AGE_SEC)) {
-    notes.push(`Last overnight print is ${Math.round(ageSec / 60)} min old — treat as stale.`);
+  if (!Number.isFinite(ageSec) || ageSec < 0 || ageSec > OVERNIGHT_MAX_AGE_SEC) {
+    notes.push(ageSec < 0 || !Number.isFinite(ageSec) ? 'Overnight print timestamp is unverified — treat as stale.' : `Last overnight print is ${Math.round(ageSec / 60)} min old — treat as stale.`);
     status = 'STALE';
   }
   let theoretical: MonitorResult['theoretical'] = null;
-  if (pos.iv && pos.iv > 0) {
+  if (status !== 'STALE' && pos.iv && pos.iv > 0) {
     // Anchored to the actual fill: entry price + the model's CHANGE in value since entry
     // (underlying move and time decay), so a model-vs-market pricing gap is never shown as profit.
     const entered = pos.enteredAt && Number.isFinite(Date.parse(pos.enteredAt)) ? new Date(pos.enteredAt) : now;
@@ -73,7 +73,7 @@ export function monitorPosition(pos: RecordedPosition, print: UnderlyingPrint | 
       const pnl = r2((v - pos.entryPrice) * 100);
       theoretical = { value: r2(v), pnl, pnlPct: r2(((v - pos.entryPrice) / pos.entryPrice) * 100), label: 'THEORETICAL (your fill + Black-Scholes change at entry IV; options do not trade overnight — not a quote)' };
     }
-  } else notes.push('No entry IV recorded — no theoretical option estimate.');
+  } else if(status !== 'STALE') notes.push('No entry IV recorded — no theoretical option estimate.');
   return {
     status,
     underlying: r2(p),
@@ -124,3 +124,4 @@ export function exitPlan(pos: RecordedPosition, m: MonitorResult, exitDate: stri
     risk: `Maximum loss is the premium paid ($${(pos.entryPrice * 100).toFixed(2)}) plus fees. Opening prints can gap through levels; use limit orders near the bid and never add to a losing position.`,
   };
 }
+
