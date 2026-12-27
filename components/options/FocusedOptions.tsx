@@ -395,8 +395,9 @@ export default function FocusedOptions({ side, power = false }: { side: Side; po
         </p>
         <h1 className="text-2xl sm:text-3xl font-bold mt-1">{power ? 'Power Hour · ' : ''}{side === 'call' ? 'Calls' : 'Puts'}</h1>
         <p className="text-sm text-gray-400 mt-1">
-          Set your budget, check the live callouts, then review GEX levels. Research tools are below.
+          Detailed source scanner. The Signal Desk applies additional structure, volume, contract and conditional premium gates.
         </p>
+        <Link className="btn min-h-[44px] mt-3" href="/command-center">Signal Desk · stricter shortlist →</Link>
       </header>
 
       <div className="card flex flex-wrap items-end justify-between gap-3 min-w-0">
