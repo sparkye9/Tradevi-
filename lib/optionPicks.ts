@@ -33,7 +33,7 @@ export function canOpenPlan(t: PlannedTrade, spot: number | null, now: Date): bo
   if (t.status === 'SETUP') return true;
   const entry = t.events.find((e) => e.type === 'ENTRY');
   const age = entry ? (now.getTime() - Date.parse(entry.at)) / 1000 : NaN;
-  return Number.isFinite(age) && age >= -5 && age <= 120;
+  return Number.isFinite(age) && age >= -5 && age <= 120 && Date.parse(entry!.at) >= Date.parse(t.createdAt);
 }
 
 export function pickContracts(
@@ -54,11 +54,11 @@ export function pickContracts(
         c.ask >= c.bid &&
         c.ask >= 0.05 &&
         c.ask - c.bid <= Math.min(0.05, c.ask * 0.25) + 1e-9 &&
-        c.delta != null &&
+        c.delta != null && Number.isFinite(c.delta) && (side === 'call' ? c.delta > 0 : c.delta < 0) &&
         Math.abs(c.delta) >= MIN_PICK_DELTA &&
         Math.abs(c.delta) <= 0.7 &&
-        (c.volume ?? 0) >= 50 &&
-        (c.openInterest ?? 0) >= 100 &&
+        Number.isFinite(c.volume) && (c.volume ?? 0) >= 50 &&
+        Number.isFinite(c.openInterest) && (c.openInterest ?? 0) >= 100 &&
         (!fresh || hasFreshContractQuote(c, fresh)) &&
         (c.expiration > today || (c.expiration === today && minutesToClose >= 60)),
     )
@@ -117,3 +117,4 @@ export function expiryLabel(today: string, expiration: string): string {
   const d = calendarDte(today, expiration);
   return Number.isInteger(d) && d >= 0 ? `${d}DTE` : 'Expiry unavailable';
 }
+

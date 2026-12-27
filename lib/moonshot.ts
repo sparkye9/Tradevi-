@@ -89,7 +89,7 @@ export function moonRead(q:MoonQuote,bars:RadarBar[],news:RadarNews|null,now:num
 }
 export function qualifiedMoonContracts(all:TradierContract[],side:'call'|'put',spot:number,now:Date){
  const s=equitySession(now);if(s.session!=='REGULAR')return [];
- return expiryCandidates(all.filter(c=>c.type===side&&good(c.bid)&&good(c.ask)&&c.bid>0&&c.ask>=.05&&c.ask>=c.bid&&c.ask-c.bid<=Math.min(.05,.25*c.ask)+1e-9&&good(c.delta)&&Math.abs(c.delta)>=.20&&Math.abs(c.delta)<=.70&&(c.volume??0)>=50&&(c.openInterest??0)>=100&&good(c.strike)&&c.strike>0&&Math.abs(c.strike/spot-1)<=.20),'all',{now,maxAgeSec:60})
+ return expiryCandidates(all.filter(c=>c.type===side&&good(c.bid)&&good(c.ask)&&c.bid>0&&c.ask>=.05&&c.ask>=c.bid&&c.ask-c.bid<=Math.min(.05,.25*c.ask)+1e-9&&good(c.delta)&&(side==='call'?c.delta>0:c.delta<0)&&Math.abs(c.delta)>=.20&&Math.abs(c.delta)<=.70&&good(c.volume)&&c.volume>=50&&good(c.openInterest)&&c.openInterest>=100&&good(c.strike)&&c.strike>0&&Math.abs(c.strike/spot-1)<=.20),'all',{now,maxAgeSec:60})
  .sort((a,b)=>Math.abs(b.delta!)-Math.abs(a.delta!)||(a.ask!-a.bid!)-(b.ask!-b.bid!));
 }
 export function moonContract(all:TradierContract[],side:'call'|'put',spot:number,now:Date,budget:number,mode:ExpiryMode|'weekly'|'monthly'){
@@ -107,3 +107,4 @@ export function moonFresh(read:MoonRead,q:MoonQuote,now:number){return stamp(q.q
 export function standardMoonRoot(optionSymbol:string,underlying:string,reported?:string){
  return (!reported||reported===underlying)&&optionSymbol.startsWith(underlying)&&/^\d{6}[CP]\d{8}$/.test(optionSymbol.slice(underlying.length));
 }
+

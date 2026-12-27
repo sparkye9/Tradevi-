@@ -63,7 +63,9 @@ export function decideDesk(row:ScanRow,report:ScanReport,now:Date,budget:number,
  base.gamma=context.session==='REGULAR'||context.session==='POWER'?gammaContext(row,now):base.gamma;
  const regular=context.session==='REGULAR'||context.session==='POWER';
  const f=row.smartFlowV4;
- const fFresh=!!f&&f.observedAt!=null&&age(f.observedAt,ms,90000);
+ const fFresh=!!f&&f.observedAt!=null&&age(f.observedAt,ms,90000)
+  &&(!f.plan||(Number.isFinite(f.plan.preparedAt)&&f.plan.preparedAt<=f.observedAt
+    &&(f.plan.triggeredAt==null?f.status==='PREPARE':Number.isFinite(f.plan.triggeredAt)&&f.plan.triggeredAt>f.plan.preparedAt&&f.plan.triggeredAt<=f.observedAt)));
  const fp=fFresh&&f?.plan&&['PREPARE','TRIGGERED','MANAGE'].includes(f.status)?f.plan:null;
  const fs=fp?fp.side==='LONG'?'call':'put':null;
  const flowAligned=!!fs&&f!.bias===(fs==='call'?1:-1);
@@ -83,9 +85,9 @@ export function decideDesk(row:ScanRow,report:ScanReport,now:Date,budget:number,
  const side=plan.side,d=side==='call'?1:-1,spot=row.price!;
  const levels:Levels={entry:plan.entry,stop:plan.stop,target1:plan.target1,target2:plan.target2,exitBy:plan.exitBy};
  const hasEntry=plan.status==='ENTERED'||plan.status==='T1 HIT';
- if(hasEntry&&!plan.events.some(e=>e.type==='ENTRY'&&isoAge(e.at,ms,24*3600000)))return out('Model entry timestamp missing or not yet observed.');
+ if(hasEntry&&!plan.events.some(e=>e.type==='ENTRY'&&isoAge(e.at,ms,24*3600000)&&Date.parse(e.at)>=Date.parse(plan.createdAt)))return out('Model entry timestamp missing or not yet observed.');
  if(d*(spot-plan.stop)<=0)return out('Underlying invalidation crossed; no new entry.',{state:hasEntry?'EXIT':'WAIT',side});
- const entryOK=canOpenPlan(plan,spot,now)&&d*(plan.target1-spot)>0;
+ const entryOK=canOpenPlan(plan,spot,now)&&d*(plan.target1-spot)>0&&(!hasEntry||d*(spot-plan.entry)>=0);
  checks.push({label:'Price plan / entry zone',pass:entryOK,detail:entryOK?'Original trigger and anti-chase zone intact':'Entry closed, invalidated or too far advanced'});
  if(!entryOK)return out(hasEntry?'Model trade already progressed. Manage only; do not chase.':'Original entry zone no longer valid.',{state:hasEntry?'MANAGE':'WAIT',side,plan:hasEntry?plan:null,levels:hasEntry?levels:null});
  if(fs&&fs!==side)return out('Fresh Smart Flow conflicts with the price plan; wait for alignment.');
@@ -118,3 +120,4 @@ const ranks:Record<DeskState,number>={TRIGGERED:0,READY:1,MANAGE:2,EXIT:3,PREPAR
 export function rankDesk(decisions:DeskDecision[]):DeskDecision[]{
  return [...decisions].sort((a,b)=>ranks[a.state]-ranks[b.state]||b.checks.filter(c=>c.pass===true).length-a.checks.filter(c=>c.pass===true).length||(b.volume??0)-(a.volume??0)||a.symbol.localeCompare(b.symbol));
 }
+

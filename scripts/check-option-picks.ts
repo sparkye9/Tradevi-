@@ -83,7 +83,7 @@ const chain = [
   check('near-entry setup eligible', canOpenPlan(plan, 100.1, now));
   check('chased price blocked', !canOpenPlan(plan, 100.5, now));
   check('runner blocked for new entry', !canOpenPlan({...plan,status:'T1 HIT'},100,now));
-  const entered = {...plan, status:'ENTERED' as const, events: [{type:'ENTRY' as const, at:'2026-12-08T14:59:00Z', price:100, note:''}]};
+  const entered = {...plan, createdAt:'2026-12-08T14:58:00Z', status:'ENTERED' as const, events: [{type:'ENTRY' as const, at:'2026-12-08T14:59:00Z', price:100, note:''}]};
   check('recent entry near trigger eligible', canOpenPlan(entered,100.1,now));
   check('old entry blocked', !canOpenPlan(entered,100.1,new Date('2026-12-08T15:05:00Z')));
 }
@@ -121,3 +121,4 @@ if (failed) {
 if (failed) process.exit(1);
 
 console.log('All option pick and expiration checks passed.');
+

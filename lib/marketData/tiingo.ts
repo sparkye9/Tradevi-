@@ -215,7 +215,7 @@ const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
 export function parseBoatsSnapshots(json: unknown): BoatsSnapshot[] {
   if (!Array.isArray(json)) return [];
   return json
-    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && typeof (r as { ticker?: unknown }).ticker === 'string')
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && typeof (r as { ticker?: unknown }).ticker === 'string' && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(String((r as {ticker:string}).ticker)))
     .map((r) => ({
       ticker: String(r.ticker).toUpperCase(),
       last: num(r.last),
@@ -241,4 +241,5 @@ export async function fetchBoatsSnapshots(symbols: string[], key: string, nowMs 
   const r = await tiingoGetJson(`/boats/?tickers=${symbols.map((s) => encodeURIComponent(s.toLowerCase())).join(',')}`, key, nowMs);
   return r.error ? { snapshots: [], error: r.error } : { snapshots: parseBoatsSnapshots(r.json), error: null };
 }
+
 

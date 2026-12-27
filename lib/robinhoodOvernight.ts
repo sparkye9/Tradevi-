@@ -12,6 +12,9 @@ export const ROBINHOOD_SNAPSHOT_MS=20000;
 export const ROBINHOOD_POLL_MS=30000;
 export const ROBINHOOD_FRESH_MS=60000;
 export function robinhoodRow(symbol:string,q:TradierQuote|undefined,ats:BoatsSnapshot|undefined,now:Date){
+ // A mismatched provider row is not evidence for the requested symbol.
+ if(ats?.ticker.toUpperCase()!==symbol.toUpperCase())ats=undefined;
+ if(q?.symbol.toUpperCase()!==symbol.toUpperCase())q=undefined;
  const ms=now.getTime(),session=equitySession(now),qStamp=q?.quoteTime?Date.parse(q.quoteTime):NaN,qDate=Number.isFinite(qStamp)?etWallClock(new Date(qStamp)).ymd:null;
  const recentReference=qStamp<=ms+5000&&(qDate===session.lastCompletedSession||session.tradingDay&&qDate===session.todayEt);
  const reference=recentReference&&q&&number(q.price)?q.price:null;
@@ -40,3 +43,4 @@ export function robinhoodRow(symbol:string,q:TradierQuote|undefined,ats:BoatsSna
    outlook:liquid&&move!==null&&move>=.25?'Up vs reference':liquid&&move!==null&&move<=-.25?'Down vs reference':'Unconfirmed',
    reason:liquid?'Fresh ATS quote observed; minute-bar structure and broker eligibility not verified.':atsFresh?'ATS spread exceeds 0.5%; no entry.':quoteFresh?'Current bid/ask, but no recent trade print; not a confirmed entry.':sessionObserved?'Last observed overnight quote is not fresh; wait for a new print.':scheduled?'No verified current-session ATS data.':'Overnight session not active. Reference only.'};
 }
+

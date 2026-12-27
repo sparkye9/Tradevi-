@@ -41,7 +41,7 @@ assert.equal(decide({}, {},25,'1dte').state,'TRIGGERED');
 assert.equal(decide({trades:[{...plan,target1:100.10,target2:100.2}]}).state,'PREPARE'); // negative/unknown premium under stress
 assert.equal(decide({price:100.3}).state,'MANAGE');
 assert.equal(decide({price:99.1}).state,'EXIT');
-assert.equal(decide({trades:[{...plan,events:[{...plan.events[0],at:iso(-121000)}]}]}).state,'MANAGE');
+assert.equal(decide({trades:[{...plan,createdAt:iso(-180000),events:[{...plan.events[0],at:iso(-121000)}]}]}).state,'MANAGE');
 assert.equal(decide({trades:[{...plan,exitBy:'11:30 ET'}]}).state,'PREPARE'); // no active eligible plan, early flow only
 assert.equal(decide({trades:[]}).state,'PREPARE');
 assert.equal(decide({trades:[],smartFlowV4:undefined}).state,'WAIT');
@@ -77,7 +77,7 @@ assert.ok(putResult.premium?.t1?.profitable);
 assert.equal(decide({trades:[{...plan,target2:101.5}]}).state,'PREPARE'); 
 const pre=new Date('2026-12-23T08:30:15-05:00'),preMs=pre.getTime(),preStamp=(x:number)=>new Date(preMs+x).toISOString();
 const preReport:ScanReport={...report,session:'PREMARKET',asOf:preStamp(-15000),maxDataAgeSec:300,optionsOpen:true};
-const preRow:ScanRow={...row,quoteTime:preStamp(-5000),completedBarTime:preStamp(-15000),smartFlowV4:{...flow,observedAt:preMs-15000}};
+const preRow:ScanRow={...row,quoteTime:preStamp(-5000),completedBarTime:preStamp(-15000),smartFlowV4:{...flow,observedAt:preMs-15000,plan:{...flow.plan!,preparedAt:preMs-120000,triggeredAt:preMs-15000}}};
 const preResult=decideDesk(preRow,preReport,pre,25,'all');
 assert.equal(preResult.state,'PREPARE');assert.equal(preResult.contract,null);
 const late=new Date('2026-12-23T15:10:15-05:00'),lm=late.getTime(),ls=(x:number)=>new Date(lm+x).toISOString();
@@ -88,3 +88,4 @@ const lateRow={...prow,powerTrades:[latePlan],quoteTime:ls(-5000),completedBarTi
 assert.notEqual(decideDesk(lateRow,{...report,asOf:ls(-15000)},late,25,'0dte').state,'TRIGGERED');
 assert.equal(deskFeed(report,new Date('2026-12-25T11:30:00-05:00')).feed,'CLOSED');
 console.log('Additional put symmetry, extended-hours research, 0DTE cutoff and holiday checks passed.');
+
