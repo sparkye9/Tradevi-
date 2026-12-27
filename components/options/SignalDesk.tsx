@@ -1,0 +1,106 @@
+'use client';
+import {useEffect,useMemo,useState} from 'react';
+import Link from 'next/link';
+import {Activity,ArrowDownRight,ArrowRight,ArrowUpRight,Check,CircleAlert,Clock3,RefreshCw,SlidersHorizontal} from 'lucide-react';
+import type {ScanReport} from '@/app/api/options/callouts/route';
+import {decideDesk,deskFeed,rankDesk,DESK_CORE,type DeskDecision,type DeskState} from '@/lib/signalDesk';
+import {expiryLabel,type ExpiryMode} from '@/lib/optionPicks';
+import {etWallClock} from '@/lib/marketData/session';
+import OptionExitTargets from './OptionExitTargets';
+
+const money=(n:number|null|undefined)=>typeof n==='number'&&Number.isFinite(n)?'$'+n.toFixed(2):'—';
+const time=(s:string|null|undefined)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit',second:'2-digit'}):'—';
+const sessionName={REGULAR:'Regular session',POWER:'Power Hour',PREMARKET:'Pre-market',AFTER_HOURS:'After hours',OVERNIGHT:'Overnight',CLOSED:'Market closed'};
+const stateName:Record<DeskState,string>={TRIGGERED:'TRIGGERED',READY:'READY · WAIT FOR TRIGGER',PREPARE:'PREPARE',MANAGE:'MODEL MANAGEMENT',EXIT:'MODEL EXIT',WAIT:'WAIT'};
+const stateTone=(d:DeskDecision)=>d.state==='TRIGGERED'||d.state==='READY'?(d.side==='call'?'text-emerald-300 bg-emerald-500/10 border-emerald-500/35':'text-rose-300 bg-rose-500/10 border-rose-500/35'):d.state==='WAIT'?'text-slate-400 bg-white/5 border-tv-border':'text-amber-200 bg-amber-500/10 border-amber-500/30';
+const direction=(d:DeskDecision)=>d.side==='call'?'CALL':d.side==='put'?'PUT':'—';
+function Evidence({d}:{d:DeskDecision}){
+ return <details className="border-t border-tv-border pt-2 text-xs text-gray-400"><summary className="cursor-pointer flex items-center gap-2 min-h-[44px] font-semibold text-gray-200">Confirmation and data <span className="ml-auto font-mono text-gray-400">{d.checks.filter(c=>c.pass===true).length}/{d.checks.length}</span></summary>
+  <ul className="space-y-2 mt-2">{d.checks.map(c=><li key={c.label} className="flex gap-2 items-start"><span className={c.pass?'text-emerald-300':'text-amber-300'}>{c.pass?<Check size={15}/>:<CircleAlert size={15}/>}</span><span><b className="text-gray-200">{c.label}</b><span className="block">{c.detail}</span></span></li>)}</ul>
+  <p className="mt-3">{d.gamma}</p><p className="mt-2">Checks are rule alignment, not a win probability. Candle structure and volume are not signed order flow.</p>
+ </details>;
+}
+function QualifiedCard({d,now}:{d:DeskDecision;now:number}){
+ const c=d.contract!,l=d.levels!,prem=d.premium,upper=d.side==='call',today=etWallClock(new Date(now)).ymd;
+ return <article className={'relative min-w-0 rounded-2xl border bg-tv-surface p-4 sm:p-5 space-y-4 '+(upper?'border-emerald-600/40':'border-rose-600/40')}>
+  <header className="flex items-start justify-between gap-3"><div className="min-w-0"><span className={'inline-flex rounded-md px-2 py-1 border text-[11px] font-bold '+stateTone(d)}>{stateName[d.state]}</span><h3 className="text-3xl tracking-tight font-black mt-2">{d.symbol} <span className={'text-xl '+(upper?'text-emerald-300':'text-rose-300')}>{direction(d)}</span></h3><p className="text-xs mt-1 text-gray-400">{d.plan?.strategy} · {sessionName[d.session]}</p></div><div className="text-right shrink-0"><p className="font-mono text-lg text-white">{money(d.price)}</p><p className="text-[11px] text-gray-400 mt-1">{time(d.quoteTime)} ET</p>{upper?<ArrowUpRight className="ml-auto mt-2 text-emerald-300" size={25}/>:<ArrowDownRight className="ml-auto mt-2 text-rose-300" size={25}/>}</div></header>
+  <p className="text-sm text-gray-300">{d.reason}</p>
+  <div className="rounded-xl border border-tv-border bg-tv-bg/60 grid grid-cols-2 sm:grid-cols-4 divide-tv-border gap-0">
+  {([['Trigger',l.entry],['Invalidate',l.stop],['Target 1',l.target1],['Target 2',l.target2]] as const).map(([label,v],i)=><div key={label} className={'p-3 min-w-0 '+(i%2?'border-l border-tv-border':'')+(i>=2?' border-t border-tv-border sm:border-t-0 sm:border-l':'')}><p className="text-[11px] text-gray-400">{label}</p><p className={'font-mono font-bold text-lg mt-1 '+(label==='Invalidate'?'text-rose-300':'text-white')}>{money(v)}</p></div>)}</div>
+  <p className="text-xs text-gray-400">{d.plan?.entryType==='retest'?'Retest trigger':'Breakout trigger'} · underlying levels · model exit by {l.exitBy}</p>
+  <div className="rounded-xl border border-tv-border bg-black/20 p-3 space-y-2">
+   <div className="flex items-start justify-between gap-2"><div><b className="text-sm">{money(c.strike)} {c.type.toUpperCase()} · {expiryLabel(today,c.expiration)}</b><p className="text-xs text-gray-400">{c.expiration} · bid {money(c.bid)} / ask {money(c.ask)}</p></div><div className="text-right"><p className="font-mono text-lg font-bold">{money(c.ask!*100)}</p><p className="text-[11px] text-gray-400">ask × 100</p></div></div>
+   <div className="grid grid-cols-3 gap-2 text-xs text-gray-400"><span>Delta <b className="text-gray-200">{c.delta?.toFixed(2)}</b></span><span>Volume <b className="text-gray-200">{c.volume}</b></span><span>OI <b className="text-gray-200">{c.openInterest}</b></span></div>
+   <div className="border-t border-tv-border pt-3 flex justify-between items-center gap-2"><div><p className="text-xs text-gray-400">Modeled T1 sell limit</p><p className="text-xl font-mono font-bold text-sky-200">{money(prem?.t1?.limit)}</p></div><div className="text-right text-xs text-gray-400"><p>15-minute scenario · 1¢ tick</p><p>25% relative IV crush + spread + fees</p></div></div>
+   <details><summary className="cursor-pointer min-h-[44px] flex items-center text-sky-300 text-sm">Premium targets &amp; risk</summary><OptionExitTargets key={c.symbol+d.plan?.id} c={c} spot={d.price} levels={l} nowMs={now} confirmed={d.state==='TRIGGERED'}/></details>
+  </div>
+  <Evidence d={d}/>
+  <Link href={d.session==='POWER'?'/power-hour':d.side==='call'?'/calls':'/puts'} className="inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-sky-300">View source scanner <ArrowRight size={16}/></Link>
+ </article>;
+}
+function WatchRow({d}:{d:DeskDecision}){
+ return <article className="min-w-0 border-b border-tv-border last:border-b-0 py-3 px-1 sm:px-3">
+  <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-3"><Link href={'/options?symbol='+encodeURIComponent(d.symbol)} className="font-bold text-base min-w-[48px]">{d.symbol}</Link><span className={'rounded-md border px-2 py-1 font-semibold text-[10px] '+stateTone(d)}>{stateName[d.state]}{d.side?' · '+direction(d):''}</span></div><div className="font-mono text-sm text-gray-300">{money(d.price)} <span className="text-[10px] text-gray-400">{time(d.quoteTime)} ET</span></div></div>
+  <p className="text-sm text-gray-400 mt-2">{d.reason}</p>{d.watch&&<p className="mt-1 text-xs text-amber-200">Research watch level {money(d.watch.trigger)} · invalidation {money(d.watch.stop)} · not an entry</p>}
+  {d.state==='MANAGE'&&d.levels&&<p className="mt-1 text-xs text-gray-300">Model invalidation {money(d.levels.stop)} · T1 {money(d.levels.target1)} · T2 {money(d.levels.target2)} · no new buy</p>}
+  {d.checks.length>1&&<Evidence d={d}/>}
+ </article>;
+}
+export default function SignalDesk(){
+ const [report,setReport]=useState<ScanReport|null>(null),[now,setNow]=useState(0),[busy,setBusy]=useState(true),[error,setError]=useState(''),[refresh,setRefresh]=useState(0);
+ const [budget,setBudget]=useState('25'),[expiry,setExpiry]=useState<ExpiryMode>('all'),[filter,setFilter]=useState<'all'|'call'|'put'>('all'),[more,setMore]=useState(false);
+ useEffect(()=>{setNow(Date.now());try{const b=localStorage.getItem('tradevi.optionBudget');if(b&&Number(b)>0&&Number.isFinite(Number(b)))setBudget(b);const e=localStorage.getItem('tradevi.deskExpiry');if(e&&['all','0dte','1dte','next-session'].includes(e))setExpiry(e as ExpiryMode)}catch{}const t=setInterval(()=>setNow(Date.now()),5000);return()=>clearInterval(t)},[]);
+ const updateBudget=(v:string)=>{setBudget(v);try{if(Number(v)>0&&Number.isFinite(Number(v)))localStorage.setItem('tradevi.optionBudget',v)}catch{}};
+ const updateExpiry=(v:ExpiryMode)=>{setExpiry(v);try{localStorage.setItem('tradevi.deskExpiry',v)}catch{}};
+ useEffect(()=>{
+  const ctl=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined,running=false,cadence=30000,last=0;
+  const schedule=()=>{if(!ctl.signal.aborted)timer=setTimeout(()=>void load(),cadence);};
+  async function load(){
+   if(ctl.signal.aborted||running)return;
+   if(timer)clearTimeout(timer);
+   if(document.visibilityState==='hidden'){schedule();return;}
+   running=true;last=Date.now();setBusy(true);
+   try{const res=await fetch('/api/options/callouts',{cache:'no-store',signal:ctl.signal});if(!res.ok)throw Error('Signal scanner unavailable ('+res.status+').');const j=await res.json() as ScanReport;if(j.schema!=='tradevi.trade-plans.v2'||!Array.isArray(j.rows))throw Error('Invalid scanner response.');if(!ctl.signal.aborted){setReport(j);setError('');setNow(Date.now());cadence=Number.isFinite(j.refreshSec)?Math.max(30000,j.refreshSec*1000):30000;}}
+   catch(e){if(!ctl.signal.aborted){setError(e instanceof Error?e.message:'Signal scanner unavailable.');setReport(null);}}
+   finally{running=false;if(!ctl.signal.aborted){setBusy(false);schedule();}}
+  }
+  const visible=()=>{if(document.visibilityState==='visible'&&Date.now()-last>=cadence)void load()};
+  document.addEventListener('visibilitychange',visible);void load();return()=>{ctl.abort();if(timer)clearTimeout(timer);document.removeEventListener('visibilitychange',visible)};
+ },[refresh]);
+ const budgetN=Number.isFinite(Number(budget))&&Number(budget)>0?Number(budget):0;
+ const context=now?deskFeed(report,new Date(now),!!error):{feed:'LOADING' as const,session:'CLOSED' as const,reason:'Awaiting the current scanner response.'};
+ const decisions=useMemo(()=>report&&!error?rankDesk(report.rows.map(row=>decideDesk(row,report,new Date(now),budgetN,expiry))):[],[report,error,now,budgetN,expiry]);
+ const qualified=decisions.filter(d=>d.state==='TRIGGERED'||d.state==='READY');
+ const freshCount=decisions.filter(d=>d.checks[0]?.pass===true).length;
+ const triggered=qualified.filter(d=>d.state==='TRIGGERED').length;
+ const calls=qualified.filter(d=>d.side==='call').length,puts=qualified.filter(d=>d.side==='put').length;
+ const preparing=decisions.filter(d=>d.state==='PREPARE').length;
+ const focus=qualified.filter(d=>filter==='all'||d.side===filter);
+ const watch=decisions.filter(d=>d.state!=='TRIGGERED'&&d.state!=='READY').filter(d=>filter==='all'||d.side===filter||d.side===null);
+ const watchSorted=[...watch.filter(d=>d.state!=='WAIT'),...watch.filter(d=>d.state==='WAIT').sort((a,b)=>(DESK_CORE.includes(a.symbol)?DESK_CORE.indexOf(a.symbol):99)-(DESK_CORE.includes(b.symbol)?DESK_CORE.indexOf(b.symbol):99))];
+ const headline=context.feed==='CLOSED'?'Market closed':context.feed==='PAUSED'?'Scan paused':context.feed==='UNAVAILABLE'?'Feed unavailable':context.feed==='STALE'?'Waiting for fresh scan':context.feed==='LOADING'?'Connecting to scanner':freshCount===0?'No fresh underlying quotes':qualified.length?(triggered?triggered+' current model trigger'+(triggered===1?'':'s'):qualified.length+' qualified setup'+(qualified.length===1?'':'s')):preparing?'Preparing · wait for confirmation':'No qualified setup';
+ return <section className="min-w-0 space-y-4">
+ <header className="flex flex-wrap items-center justify-between gap-3">
+ <div className="min-w-0"><p className="text-xs font-medium text-slate-400 flex items-center gap-2"><Activity size={14} className="text-sky-300"/> {now?sessionName[context.session]:'Checking session'} · Eastern time</p><h1 className="mt-1 text-3xl sm:text-4xl font-black tracking-tight">Signal Desk</h1></div>
+ <div className="flex items-center gap-2"><div className="text-right"><p className="font-mono text-sm text-gray-200">{now?time(new Date(now).toISOString()):'—'} ET</p><p className="text-[11px] text-gray-400">{report?'Scan '+time(report.asOf):'Awaiting scan'}</p></div><button className="btn min-h-[44px] px-3" onClick={()=>setRefresh(x=>x+1)} disabled={busy} aria-label="Refresh signal scan"><RefreshCw size={16} className={busy?'animate-spin':''}/><span className="hidden sm:inline">{busy?'Scanning':'Refresh'}</span></button></div>
+ </header>
+ <section className="rounded-2xl border border-tv-border bg-gradient-to-br from-[#151c2a] via-[#10131c] to-[#10131c] p-4 sm:p-6 space-y-4" aria-live="polite">
+ <div className="flex flex-wrap gap-3 justify-between items-start"><div><span className={'inline-flex items-center gap-2 text-xs font-semibold '+(context.feed==='CURRENT'?'text-emerald-300':'text-amber-200')}><span className={'w-2 h-2 rounded-full '+(context.feed==='CURRENT'?'bg-emerald-400':'bg-amber-300')}/>{context.feed==='CURRENT'?'Current scan':context.feed.toLowerCase().replace(/^./,x=>x.toUpperCase())}</span><h2 className="text-2xl sm:text-3xl font-black tracking-tight mt-1">{headline}</h2><p className="text-sm text-gray-300 mt-2 max-w-2xl">{error?error+' No entry recommendations.':context.reason}</p></div><span className="text-xs text-gray-400 border border-tv-border rounded-lg px-3 py-2">{context.feed==='CURRENT'?`${freshCount}/${report?.rows.length??0} fresh underlying quotes`:`${report?.rows.length??0} core symbols checked`}</span></div>
+ <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+ {([['Qualified calls',calls,'text-emerald-300'],['Qualified puts',puts,'text-rose-300'],['Developing',preparing,'text-amber-200'],['Model triggers',triggered,'text-sky-300']] as const).map(([name,value,color])=><div key={name} className="rounded-xl border border-tv-border bg-black/20 p-3"><p className="text-xs text-gray-400">{name}</p><p className={'text-2xl font-bold font-mono mt-1 '+color}>{context.feed==='CURRENT'?value:'—'}</p></div>)}
+ </div>
+ <p className="text-xs text-gray-400">{report?.source??'Tradier core scan · BOATS when available'}{report?.quarterlyExpiration?' · Quarterly expiration: auction volume can distort signals.':''} · Research checks, not a proven options edge.</p>
+ </section>
+ <div className="rounded-xl border border-tv-border bg-tv-surface p-3 sm:p-4 flex flex-wrap gap-3 items-end">
+ <div className="min-w-0 flex-1"><label className="text-xs font-semibold text-gray-400 flex items-center gap-1.5"><SlidersHorizontal size={13}/> Total contract budget</label><div className="mt-2 flex flex-wrap gap-2">{['25','35','50','100'].map(b=><button key={b} aria-pressed={budget===b} onClick={()=>updateBudget(b)} className={'btn min-h-[44px] px-3 '+(budget===b?'btn-primary':'')}>{'$'+b}</button>)}<label className="flex items-center gap-1"><span className="sr-only">Custom budget in dollars</span><input type="number" inputMode="decimal" min="1" step=".01" value={budget} onChange={e=>updateBudget(e.target.value)} className="input min-h-[44px] w-24" aria-label="Custom budget in dollars"/></label></div></div>
+ <label className="block min-w-[132px] text-xs font-semibold text-gray-400">Expiration<select value={expiry} onChange={e=>updateExpiry(e.target.value as ExpiryMode)} className="input min-h-[44px] mt-2 font-sans"><option value="all">All sampled</option><option value="0dte">0DTE</option><option value="1dte">1DTE</option><option value="next-session">Next session</option></select></label>
+ <label className="block min-w-[100px] text-xs font-semibold text-gray-400">Direction<select value={filter} onChange={e=>setFilter(e.target.value as typeof filter)} className="input min-h-[44px] mt-2 font-sans"><option value="all">Both</option><option value="call">Calls</option><option value="put">Puts</option></select></label>
+ <p className="basis-full text-xs text-gray-400">Ask × 100 plus $0.10 estimated round-trip fees. No relaxed delta, liquidity or freshness rules to meet a budget.</p>
+ </div>
+ <div className="space-y-3"><div className="flex justify-between items-center"><h2 className="text-lg font-bold">Qualified signals</h2><span className="text-xs text-gray-400">{context.feed==='CURRENT'?focus.length+' matching':'No current entries'}</span></div>
+ {context.feed==='CURRENT'&&focus.length>0?<div className="grid gap-3 xl:grid-cols-2">{focus.slice(0,more?focus.length:4).map(d=><QualifiedCard key={d.symbol} d={d} now={now}/>)}</div>:<div className="rounded-xl border border-tv-border bg-tv-surface p-4 sm:p-5 flex items-start gap-3"><div className="rounded-lg bg-white/5 p-2 text-amber-200"><Clock3 size={19}/></div><div><h3 className="font-semibold">{context.feed==='CURRENT'?'WAIT — no matching qualified signal':'No entry callout'}</h3><p className="text-sm text-gray-400 mt-1">{context.feed==='CURRENT'?'A price plan, closed structure, volume, live contract and a viable conditional T1 premium must all agree. Review the developing setups below.':context.reason}</p></div></div>}
+ {focus.length>4&&<button className="btn min-h-[44px] w-full" onClick={()=>setMore(v=>!v)}>{more?'Show top four':'Show all '+focus.length+' qualified signals'}</button>}
+ </div>
+ {context.feed==='CURRENT'&&watchSorted.length>0&&<section className="card space-y-2"><div className="flex justify-between items-center"><h2 className="text-lg font-bold">Developing &amp; waiting</h2><span className="text-xs text-gray-400">{watchSorted.length} symbols</span></div><div>{watchSorted.slice(0,6).map(d=><WatchRow key={d.symbol} d={d}/>)}</div>{watchSorted.length>6&&<details><summary className="cursor-pointer min-h-[44px] flex items-center text-sky-300 text-sm font-semibold">Show {watchSorted.length-6} other scan results</summary>{watchSorted.slice(6).map(d=><WatchRow key={d.symbol} d={d}/>)}</details>}</section>}
+ </section>;
+}

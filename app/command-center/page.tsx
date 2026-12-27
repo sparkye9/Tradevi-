@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import MarketWatch from '@/components/options/MarketWatch';
 import MarketRadar from '@/components/options/MarketRadar';
+import SignalDesk from '@/components/options/SignalDesk';
 import ActivityResearch from '@/components/options/ActivityResearch';
 import ClientOnly from '@/components/ClientOnly';
 import { NumberField, Stat, Notice, usd } from '@/components/ui/Form';
@@ -72,7 +73,7 @@ function Center() {
       {/* Pre-market */}
       <section className="card space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-white">1 · Pre-market</h2>
+          <h2 className="text-sm font-bold text-white">Pre-market checklist</h2>
           <span className={`text-xs font-mono ${done === PREMARKET_ITEMS.length ? 'text-tv-green' : 'text-gray-500'}`}>{done}/{PREMARKET_ITEMS.length}</span>
         </div>
         <p className="text-[10px] text-gray-600">Session date {today} (CME: after 6 PM ET counts as the next day).</p>
@@ -102,7 +103,7 @@ function Center() {
 
       {/* Session */}
       <section className="card space-y-3">
-        <h2 className="text-sm font-bold text-white">2 · Trading session</h2>
+        <h2 className="text-sm font-bold text-white">Trading session</h2>
         <div className="grid grid-cols-2 gap-2">
           <Stat label="Market" value={clock?.shortLabel ?? '…'} tone={clock?.tradesOpen ? 'good' : 'muted'} sub={clock?.clock} />
           <Stat label="Next" value={nextMilestone ? nextMilestone.label : 'Tomorrow'} sub={nextMilestone ? `in ${nextMilestone.at - mins} min` : undefined} />
@@ -158,7 +159,7 @@ function Center() {
 
       {/* Post-session */}
       <section className="card space-y-3">
-        <h2 className="text-sm font-bold text-white">3 · Post-session</h2>
+        <h2 className="text-sm font-bold text-white">Post-session journal</h2>
         {todaysTrades.length === 0 ? (
           <p className="text-sm text-gray-500">No trades logged for {today}. A day without a trade is a valid outcome.</p>
         ) : (
@@ -179,19 +180,31 @@ function Center() {
   );
 }
 
+function ResearchDetails({title,children}:{title:string;children:React.ReactNode}){
+ const [open,setOpen]=useState(false);
+ return <details className="card" onToggle={e=>setOpen(e.currentTarget.open)}><summary className="cursor-pointer font-semibold min-h-[44px] flex items-center">{title}</summary>{open&&<div className="space-y-3 mt-3">{children}</div>}</details>;
+}
 export default function CommandCenterPage() {
   return (
-    <div className="space-y-5 max-w-7xl">
-      <div>
-        <h1 className="text-2xl font-bold text-white">TradeVi · Start here</h1>
-        <p className="text-sm text-gray-500 mt-1">Discover market activity first, then choose a trading window or direction.</p>
-      </div>
-      <Link href="/moonshot" className="card card-hover block border border-sky-500/40"><h2 className="font-bold text-lg">Moonshot Radar</h2><p className="text-xs text-gray-400 mt-1">Early option setups · rotating stock discovery · affordable contracts</p></Link>
-      <MarketRadar />
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">{[['/premarket-sniper','Pre-Market Sniper','Early-session stock levels'],['/calls','Calls','Bullish option callouts & GEX'],['/puts','Puts','Bearish option callouts & GEX'],['/power-hour','Power Hour','2:38–3:20 PM ET setups'],['/overnight-swing','Overnight Swing','Next-session option research'],['/crash-intelligence','Crash','Market risk & downside research']].map(([href,title,desc])=><Link key={href} href={href} className="card card-hover"><h2 className="font-bold">{title}</h2><p className="text-xs text-gray-400 mt-1">{desc}</p></Link>)}</div>
-      <details className="card"><summary className="cursor-pointer font-semibold min-h-[44px] flex items-center">Market watch &amp; options activity</summary><div className="space-y-3 mt-3"><MarketWatch /><ActivityResearch /></div></details>
-      <details className="card"><summary className="cursor-pointer font-semibold min-h-[44px] flex items-center">Daily checklist &amp; journal</summary><div className="mt-3"><ClientOnly fallback={<div className="h-64 skeleton" />}><Center /></ClientOnly></div></details>
-      <details className="card"><summary className="cursor-pointer font-semibold">Tools &amp; settings</summary><div className="flex flex-wrap gap-2 mt-3">{[['/settings','Settings'],['/risk','Risk'],['/journal','Journal'],['/prop-firms','Accounts'],['/calendar','Calendar'],['/market-structure','Market structure'],['/futures/backtest','Backtest']].map(([href,label])=><Link className="btn" key={href} href={href}>{label}</Link>)}</div></details>
+    <div className="space-y-6 max-w-[1440px] mx-auto min-w-0">
+      <SignalDesk />
+      <MarketRadar compact />
+      <section className="space-y-3">
+        <h2 className="text-lg font-bold">Session research</h2>
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          {[
+           ['/premarket-sniper','Pre-Market Sniper','Opening levels & preparation'],
+           ['/midday','11:30 Forecast','SPY / IWM experimental · QQQ research only'],
+           ['/power-hour','Power Hour','2:38–3:20 PM ET · alignment rules'],
+           ['/robinhood-overnight','Robinhood Overnight','BOATS underlying outlook'],
+           ['/overnight-swing','Overnight Swing','Research & existing-position monitoring'],
+           ['/crash-intelligence','Crash & risk','Downside scenarios, not a probability']
+          ].map(([href,title,desc])=><Link key={href} href={href} className="card card-hover min-w-0 px-3 sm:px-4 py-4"><h3 className="font-bold text-sm sm:text-base">{title} <span aria-hidden="true" className="text-gray-500">→</span></h3><p className="text-xs text-gray-400 mt-1">{desc}</p></Link>)}
+        </div>
+      </section>
+      <ResearchDetails title="Market watch & options activity"><MarketWatch /><ActivityResearch /></ResearchDetails>
+      <ResearchDetails title="Daily checklist & journal"><ClientOnly fallback={<div className="h-64 skeleton" />}><Center /></ClientOnly></ResearchDetails>
+      <ResearchDetails title="Tools & settings"><div className="flex flex-wrap gap-2">{[['/settings','Settings'],['/risk','Risk'],['/journal','Journal'],['/prop-firms','Accounts'],['/calendar','Calendar'],['/market-structure','Market structure'],['/futures/backtest','Backtest']].map(([href,label])=><Link className="btn min-h-[44px]" key={href} href={href}>{label}</Link>)}</div></ResearchDetails>
     </div>
   );
 }
