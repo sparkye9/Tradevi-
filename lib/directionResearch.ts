@@ -60,7 +60,7 @@ export function researchPlan(cfg:Variant,date:string,bars:Bar[],peers:Bar[][],pr
    // Each baseline observation must be a distinct prior full trading session.
    const unique=new Map<string,Day>();
    for(const s of prior)if(s.date<date&&isEquityTradingDay(s.date)&&regularCloseMinutes(s.date)===960&&!unique.has(s.date))unique.set(s.date,s);
-   const history=[...unique.values()].sort((x,y)=>x.date.localeCompare(y.date)).slice(-15).map(s=>complete(sessionBars(s.bars,s.date),s.date,cfg.at-30,cfg.at)).filter((b):b is Bar[]=>b!==null);
+   const history=Array.from(unique.values()).sort((x,y)=>x.date.localeCompare(y.date)).slice(-15).map(s=>complete(sessionBars(s.bars,s.date),s.date,cfg.at-30,cfg.at)).filter((b):b is Bar[]=>b!==null);
    if(history.length<5)return no('Insufficient prior matched-clock volume',regime);
    const baseline=med(history.map(b=>sum(b.map(x=>x.volume))));
    d=baseline>0&&sum(last6.map(b=>b.volume))/baseline>=1.15?trend:0;break;
