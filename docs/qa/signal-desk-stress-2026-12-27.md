@@ -53,3 +53,10 @@ Seed: 20261227; 10,000 scenarios per suite; 160,000 per version (320,000 across 
 The retreat rule is a deliberately stricter Command policy, not a statistical discovery. Synthetic regressions do not establish trade profitability. Keep the 11:30 research restrictions and overnight swing research-only policy. The six midpoint models and 18 research variants are rotated within the 10,000 forecast scenarios, not 10,000 per variant.
 
 Independent seed 927539: 1,000 cases per suite (16,000 total), all passed; same fault classes, new randomized values and paths.
+
+### Additional model-matrix and prior-session stress
+
+- Seed 112301: 180,000 11:30 scenarios passed (10,000 per each of 18 fixed research variants; 30,000 per each of six baseline model types). This matrix tests causality and safety, not real price prediction. Matched-volume observations in this matrix deliberately lacked prior-history data.
+- A separate 10,000-case matched-volume baseline test with genuinely distinct synthetic historical days detected 5,000 duplicate-day false qualifications (the high-volume cases when the same historical day was repeated). The deployed frozen opening-range model is not affected.
+- After requiring distinct full prior trading dates, all 10,000 matched-volume scenarios passed, with zero duplicate-history qualifications; the 10,000-case 11:30 suite and existing midpoint regression script also passed after that final change.
+- Reproduce the specialized check with `npx tsx scripts/stress-matched-volume.ts`.

@@ -57,7 +57,10 @@ export function researchPlan(cfg:Variant,date:string,bars:Bar[],peers:Bar[][],pr
    d=trend!==0&&dirs.every(x=>x===trend)?trend:0;break;
   }
   case 'matched-volume':{
-   const history=prior.filter(s=>s.date<date).sort((x,y)=>x.date.localeCompare(y.date)).slice(-15).map(s=>complete(sessionBars(s.bars,s.date),s.date,cfg.at-30,cfg.at)).filter((b):b is Bar[]=>b!==null);
+   // Each baseline observation must be a distinct prior full trading session.
+   const unique=new Map<string,Day>();
+   for(const s of prior)if(s.date<date&&isEquityTradingDay(s.date)&&regularCloseMinutes(s.date)===960&&!unique.has(s.date))unique.set(s.date,s);
+   const history=[...unique.values()].sort((x,y)=>x.date.localeCompare(y.date)).slice(-15).map(s=>complete(sessionBars(s.bars,s.date),s.date,cfg.at-30,cfg.at)).filter((b):b is Bar[]=>b!==null);
    if(history.length<5)return no('Insufficient prior matched-clock volume',regime);
    const baseline=med(history.map(b=>sum(b.map(x=>x.volume))));
    d=baseline>0&&sum(last6.map(b=>b.volume))/baseline>=1.15?trend:0;break;
@@ -121,3 +124,4 @@ export function researchReplay(data:Record<Symbol,Bar[]>,today:string){
  });
  return {from:dates[0]??null,to:dates[dates.length-1]??null,distinctDays:dates.length,reusedRecentFrom:'2026-12-01',variants:VARIANTS.length,report};
 }
+
