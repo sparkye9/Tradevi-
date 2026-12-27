@@ -97,7 +97,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   check('contract carries quote timestamps', !!k && !!k.bidTime && !!k.askTime && k.quoteAgeSec <= 180);
   check('limit on the IBIT tick, ≤ ask', !!k && k.limit <= k.ask && Math.round(k.limit * 100) % 1 === 0);
   check('scenarios present and labeled theoretical', !!ibit?.scenarios && /THEORETICAL/.test(ibit.scenarioNote));
-  check('gates listed', !!ibit && ibit.gates.length === 5);
+  check('gates listed', !!ibit && ibit.gates.length === 6);
+  check('historical-evidence gate blocks all entry callouts even with a liquid contract', r.status === 'RESEARCH' && r.candidates.every(c => c.status !== 'ACTIONABLE' && !c.callout && c.gates.some(g => g.name === 'Historical evidence' && !g.pass)));
   check('ACTIONABLE requires STRONG band', !ibit || ibit.status !== 'ACTIONABLE' || ibit.band === 'STRONG');
   check('callout only when actionable', !ibit || (ibit.status === 'ACTIONABLE') === !!ibit.callout);
   check('Yahoo marked Disconnected (supplemental, failed)', r.providers.some((p) => p.provider === 'Yahoo Finance' && p.state === 'Disconnected'));

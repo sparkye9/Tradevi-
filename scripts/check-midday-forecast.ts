@@ -86,7 +86,7 @@ assert.equal(deskHistory(deskBoth,'2026-12-23','UP').stops,1);
 assert.equal(deskHistory(deskBoth,'2026-12-23','UP').rate,null);
 console.log('11:30 frozen ATR candidate: Tradier timestamp parsing, delayed and stale gates, direction, causal snapshot, entry window and replay tested.');
 
-import {MIDDAY_VALIDATION,signedR} from '../lib/middayValidation';
+import {MIDDAY_VALIDATION,signedR,middayEvidence} from '../lib/middayValidation';
 const validated=Object.values(MIDDAY_VALIDATION.results);
 assert.equal(validated.reduce((s,v)=>s+v.trades,0),22);
 assert.equal(validated.reduce((s,v)=>s+v.hits,0),13);
@@ -95,3 +95,9 @@ assert.equal(validated.reduce((s,v)=>s+v.lateHits,0),8);
 assert.ok(validated.every(v=>v.trades===v.hits+v.stops+v.timeouts));
 assert.equal(signedR(MIDDAY_VALIDATION.results.QQQ.sumR),'-0.41R');
 console.log('Dated independent Tradier evidence aggregate and negative QQQ display values verified.');
+
+assert.equal(middayEvidence('QQQ').restricted,true);
+assert.equal(middayEvidence('SPY').restricted,false);
+assert.equal(middayEvidence('IWM').restricted,false);
+assert.equal(middayEvidence('UNKNOWN').restricted,true);
+console.log('Negative or unknown 11:30 evidence restricted; positive samples remain experimental.');
