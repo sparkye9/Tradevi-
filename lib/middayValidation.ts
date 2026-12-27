@@ -10,3 +10,12 @@ export const MIDDAY_VALIDATION={from:'2026-11-14',through:'2026-12-22',days:25,o
  IWM:{trades:11,hits:7,stops:4,timeouts:0,sumR:2.67,stress3:1.90,lateTrades:7,lateHits:4,lateR:.83}
  } satisfies Record<Symbol,{trades:number;hits:number;stops:number;timeouts:number;sumR:number;stress3:number;lateTrades:number;lateHits:number;lateR:number}>};
 export function signedR(n:number){return (n>0?'+':'')+n.toFixed(2)+'R';}
+
+/** Restrict negative historical candidates without declaring positive small samples profitable.
+ * Snapshot evidence is dated and exploratory, not option returns.
+ */
+export function middayEvidence(symbol:string){
+ const v=MIDDAY_VALIDATION.results[symbol as Symbol];
+ const restricted=!v||v.sumR<=0||v.stress3<=0||v.lateR<=0;
+ return {restricted,reason:restricted?'Research only — historical underlying replay was negative or evidence unavailable.':'Experimental review only — positive underlying replay, small sample; option profitability unverified.'};
+}

@@ -324,8 +324,9 @@ export async function runScan(p: ScanParams, now = new Date()): Promise<SwingRep
     const b = band(score);
     const drv = drivers[REGISTRY[a.symbol].driver];
     const gates = [
+      { name: 'Historical evidence', pass: false, detail: 'Research only: the underlying replay has not established an edge, and option-premium performance is unverified.' },
       { name: 'Hours', pass: ew.allowed, detail: ew.reason },
-      { name: 'Underlying freshness', pass: optionsLive && qAge <= 120, detail: Number.isFinite(qAge) ? `Quote ${Math.round(qAge)}s old (limit 120s)` : 'No underlying quote time' },
+      { name: 'Underlying freshness', pass: optionsLive && qAge >= 0 && qAge <= 120, detail: Number.isFinite(qAge) ? `Quote ${Math.round(qAge)}s old (limit 120s)` : 'No underlying quote time' },
       { name: 'Contract (affordability, liquidity, quote freshness)', pass: !!k, detail: k ? `${k.contract} passes every gate` : !optionsLive ? 'Option quotes are only evaluated 9:30 AM until the options cutoff.' : sel?.error ?? NO_CONTRACT_MESSAGE },
       { name: 'Driver alignment', pass: a.driverAlignment !== 'OPPOSED', detail: drv ? `${drv.name} ${drv.changePct ?? 'n/a'}% — ${a.driverAlignment}` : 'Driver unavailable' },
       // Only STRONG (80+) is actionable; WATCH (65–79) is shown for watching only. The score is provisional and
@@ -377,11 +378,11 @@ export async function runScan(p: ScanParams, now = new Date()): Promise<SwingRep
   const top = candidates.slice(0, 3);
   const actionable = top.filter((c) => c.status === 'ACTIONABLE').length;
   const inWindow = symbols.some((s) => entryWindow(s, now).allowed);
-  const status: SwingReport['status'] = actionable ? 'TRADE' : inWindow ? 'NO_TRADE' : 'RESEARCH';
+  const status: SwingReport['status'] = actionable ? 'TRADE' : 'RESEARCH';
   const message = actionable
     ? `${actionable} actionable overnight setup(s). Verify the quote at Robinhood before entering.`
     : inWindow
-      ? `${NO_CONTRACT_MESSAGE} No setup passed every gate right now.`
-      : `Research only — ${clock.phaseLabel}. New overnight entries are allowed from ${fmtEt((clock.closeMinute ?? 960) - 15)} until ${ENTRY_BUFFER_MIN} min before each symbol's options cutoff on trading days.`;
+      ? 'Research only — overnight replay has not established an edge; no entry callouts.'
+      : `Research only — ${clock.phaseLabel}. Overnight entry callouts are paused until there is better historical evidence.`;
   return { ...base, status, message, bias: market, providers: health, candidates: top, rejections, events };
 }

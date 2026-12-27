@@ -5,6 +5,7 @@ import {getToken,tradierGet} from '@/lib/tradier';
 import {etWallClock,etDaytimeMs,isEquityTradingDay,regularCloseMinutes} from '@/lib/marketData/session';
 import {SYMBOLS,SIGNAL,type Bar} from '@/lib/middayForecast';
 import {DESK_MODEL,SETTLE_MS,parseTimesales,closedBars,deskSnapshot,deskHistory,lastEnd} from '@/lib/middayDesk';
+import {middayEvidence} from '@/lib/middayValidation';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=30;
@@ -39,8 +40,10 @@ async function current(symbol:string,date:string,now:number){
 async function scan(symbol:string,includeHistory=true){
  const now=Date.now(),{ymd}=etWallClock(new Date(now));
  const [feed,hist]=await Promise.all([current(symbol,ymd,now),includeHistory?history(symbol,ymd):Promise.resolve(null)]);
- const snap=deskSnapshot(feed.bars,ymd,now,feed.asOf,feed.source);
- return {symbol,date:ymd,model:DESK_MODEL,asOf:new Date(feed.asOf).toISOString(),...snap,history:hist?deskHistory(hist,ymd,snap.plan?.side??null):null,
+ const original=deskSnapshot(feed.bars,ymd,now,feed.asOf,feed.source);
+ const evidence=middayEvidence(symbol);
+ const snap=evidence.restricted&&original.status==='REVIEW'?{...original,status:'TRACKING' as const,reason:evidence.reason}:original;
+ return {symbol,date:ymd,model:DESK_MODEL,asOf:new Date(feed.asOf).toISOString(),...snap,evidence,history:hist?deskHistory(hist,ymd,snap.plan?.side??null):null,
   source:feed.source==='tradier'?'Tradier Time & Sales (5-minute bars)':feed.source==='yahoo'?'Yahoo Finance (delayed 5-minute bars)':'No market bars',feed:feed.source,execution:false};
 }
 export type MiddayReport=Awaited<ReturnType<typeof scan>>;

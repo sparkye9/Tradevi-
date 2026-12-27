@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react';
 import Link from 'next/link';
 import type {MiddayReport} from '@/app/api/midday-forecast/route';
 import {SYMBOLS} from '@/lib/middayForecast';
-import {MIDDAY_VALIDATION,signedR} from '@/lib/middayValidation';
+import {MIDDAY_VALIDATION,signedR,middayEvidence} from '@/lib/middayValidation';
 const money=(n:number|undefined)=>n==null?'—':'$'+n.toFixed(2);
 const et=(s:string|null|undefined)=>s?new Date(s).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}):'Unavailable';
 const outcomeLabel:Record<string,string>={PENDING:'Target not yet confirmed',TARGET:'Target reached',STOP:'Invalidation reached',TIMEOUT:'Deadline reached',MISSING:'Incomplete tracking data',SKIPPED:'Entry moved too far — skipped'};
@@ -13,16 +13,17 @@ export default function Midday(){
  useEffect(()=>{const ctl=new AbortController();let running=false;setReport(null);setError('');async function load(){if(running)return;running=true;setBusy(true);try{const res=await fetch('/api/midday-forecast?history=0&symbol='+symbol,{signal:ctl.signal,cache:'no-store'});const j=await res.json();if(!res.ok)throw Error(j.error??'Feed unavailable');if(!ctl.signal.aborted){setReport(j);setError('')}}catch(e){if(!ctl.signal.aborted){setReport(null);setError(e instanceof Error?e.message:'Feed unavailable')}}finally{running=false;if(!ctl.signal.aborted)setBusy(false)}}void load();const timer=setInterval(()=>{if(document.visibilityState==='visible')void load()},30000);return()=>{ctl.abort();clearInterval(timer)}},[symbol,refresh]);
  const r=report?.symbol===symbol?report:null,p=r?.plan,v=MIDDAY_VALIDATION.results[symbol];
  const band=p?{low:Math.ceil((p.entry-Math.abs(p.entry-p.stop)*.25)*100)/100,high:Math.floor((p.entry+Math.abs(p.entry-p.stop)*.25)*100)/100}:null;
- const review=r?.status==='REVIEW'&&now<r.signalAt+5*60000&&r.lastBar!==null&&now-Date.parse(r.lastBar)<=6*60000;
- const state=review?'REVIEW SETUP':r?.status==='FINISHED'?'FINISHED':p?'TRACK ONLY':'WAIT';
+ const evidence=middayEvidence(symbol),restricted=evidence.restricted;
+ const review=!restricted&&r?.status==='REVIEW'&&now<r.signalAt+5*60000&&r.lastBar!==null&&now-Date.parse(r.lastBar)<=6*60000;
+ const state=restricted?'RESEARCH ONLY':review?'REVIEW SETUP':r?.status==='FINISHED'?'FINISHED':p?'TRACK ONLY':'WAIT';
  const direction=p?(p.side==='UP'?'CALL BIAS':'PUT BIAS'):'NO SETUP';
  return <section className="max-w-4xl space-y-4"><header className="flex items-start justify-between gap-3 flex-wrap"><div><h1 className="text-3xl font-black">11:30 Direction Desk</h1><p className="text-sm text-gray-400">11:30 AM ET snapshot · 3:30 PM ET deadline</p></div><button className="btn" disabled={busy} onClick={()=>setRefresh(x=>x+1)}>{busy?'Checking…':'Refresh'}</button></header>
- <div className="flex gap-2">{SYMBOLS.map(s=><button key={s} className={'btn min-h-[44px] '+(s===symbol?'border-sky-500 text-sky-300':'')} aria-pressed={s===symbol} onClick={()=>setSymbol(s)}>{s}</button>)}</div>
+ <div className="flex flex-wrap gap-2">{SYMBOLS.map(s=><button key={s} className={'btn min-h-[44px] '+(s===symbol?'border-sky-500 text-sky-300':'')} aria-pressed={s===symbol} onClick={()=>setSymbol(s)}>{s}{middayEvidence(s).restricted?' · research':''}</button>)}</div>
  <div className="card space-y-4"><div className="flex justify-between flex-wrap gap-2"><b>{symbol} · {r?.date??'Today'}</b><span className={'text-xs font-bold '+(review?'text-sky-300':'text-amber-300')}>{state} · experimental</span></div>
- <div><p className={'text-3xl sm:text-4xl font-black '+(p?(p.side==='UP'?'text-emerald-300':'text-rose-300'):'text-amber-300')}>{direction}</p><p className="mt-1 text-sm text-gray-300">{error||(r?.status==='REVIEW'&&!review?'Entry window closed or data stale — original snapshot only.':r?.reason)||'Checking completed bars…'}</p></div>
- <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{[['11:30 reference',money(p?.entry)],['Underlying target',money(p?.target)],['Invalidation',money(p?.stop)]].map(([label,value])=><div key={label} className="rounded-xl border border-tv-border bg-black/20 p-4 min-w-0"><p className="text-xs text-gray-400">{label}</p><p className="text-lg sm:text-2xl font-bold mt-1 break-words">{value}</p></div>)}</div>
- {p&&band&&<p className="text-sm text-gray-300">Modeled entry band: <b>{money(band.low)}–{money(band.high)}</b> · beyond this range the replay skips the fill.</p>}
- {p&&<p className="text-sm font-semibold">Observed outcome: {outcomeLabel[r?.outcome??'PENDING']??'Unknown'}</p>}
+ <div><p className={'text-3xl sm:text-4xl font-black '+(restricted?'text-amber-300':p?(p.side==='UP'?'text-emerald-300':'text-rose-300'):'text-amber-300')}>{restricted?'NO ENTRY RECOMMENDATION':direction}</p><p className="mt-1 text-sm text-gray-300">{error||(restricted?evidence.reason:undefined)||(r?.status==='REVIEW'&&!review?'Entry window closed or data stale — original snapshot only.':r?.reason)||'Checking completed bars…'}</p></div>
+ {!restricted&&<div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{[['11:30 reference',money(p?.entry)],['Underlying target',money(p?.target)],['Invalidation',money(p?.stop)]].map(([label,value])=><div key={label} className="rounded-xl border border-tv-border bg-black/20 p-4 min-w-0"><p className="text-xs text-gray-400">{label}</p><p className="text-lg sm:text-2xl font-bold mt-1 break-words">{value}</p></div>)}</div>}
+ {!restricted&&p&&band&&<p className="text-sm text-gray-300">Modeled entry band: <b>{money(band.low)}–{money(band.high)}</b> · beyond this range the replay skips the fill.</p>}
+ {p&&<p className="text-sm font-semibold">{restricted?'Research replay outcome':'Observed outcome'}: {outcomeLabel[r?.outcome??'PENDING']??'Unknown'}</p>}
  {r&&<p className="text-xs text-gray-400">{r.source} · latest completed bar: {et(r.lastBar)}. {r.feed==='yahoo'?'Delayed, not an entry signal.':r.feed==='tradier'&&!r.fresh?'Not currently fresh.':''} Price levels refer to the underlying, not option premium.</p>}</div>
  <div className="card space-y-3"><div className="flex flex-wrap justify-between gap-2"><h2 className="font-bold">Historical evidence · Tradier</h2><span className="text-xs text-gray-400">Through Dec 22, 2026</span></div>
  <p className="text-lg font-bold">{v.hits} / {v.trades} target hits · <span className={v.sumR<0?'text-rose-300':'text-emerald-300'}>{signedR(v.sumR)}</span></p>

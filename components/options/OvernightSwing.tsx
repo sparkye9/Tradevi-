@@ -62,6 +62,7 @@ function Field({ k, v, mono = true }: { k: string; v: React.ReactNode; mono?: bo
 function CandidateCard({ c, onRecord }: { c: Candidate; onRecord: (c: Candidate) => void }) {
   const [copied, setCopied] = useState(false);
   const k = c.contract;
+  const actionable = c.status === 'ACTIONABLE' && !!c.callout;
   const tone = c.status === 'ACTIONABLE' ? 'border-emerald-500/40' : c.status === 'WATCH' ? 'border-amber-500/30' : 'border-tv-border';
   const copy = async () => {
     if (!c.callout) return;
@@ -94,7 +95,7 @@ function CandidateCard({ c, onRecord }: { c: Candidate; onRecord: (c: Candidate)
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <Field k="Bid / Ask" v={`${money(k.bid)} / ${money(k.ask)}`} />
             <Field k="Midpoint" v={money(k.mid)} />
-            <Field k="Recommended limit" v={<b className="text-emerald-300">{money(k.limit)}</b>} />
+            {actionable&&<Field k="Recommended limit" v={<b className="text-emerald-300">{money(k.limit)}</b>} />}
             <Field k="Total cost (1)" v={`${money(k.costAtLimit)} (≤ ${money(k.costAtAsk)} at ask)`} />
             <Field k="Delta" v={k.delta.toFixed(2)} />
             <Field k="Theta / day" v={k.theta != null ? k.theta.toFixed(3) : 'n/a'} />
@@ -117,19 +118,21 @@ function CandidateCard({ c, onRecord }: { c: Candidate; onRecord: (c: Candidate)
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Field k="Underlying" v={`${money(c.underlying.price)} · ${et(c.underlying.quoteTime)}`} />
+        {actionable&&<>
         <Field k="Entry level" v={money(c.underlying.entryLevel)} />
         <Field k="Invalidation" v={<span className="text-rose-300">{money(c.underlying.invalidation)}</span>} />
         <Field k="Target" v={c.underlying.target ? `${money(c.underlying.target)}` : '—'} />
         <Field k="Options cutoff" v={c.cutoff} />
         <Field k="Last entry" v={c.lastEntry} />
         <Field k="Exit window" v={c.exitWindow} mono={false} />
+        </>}
         <Field k="Driver" v={`${c.driver.name} ${c.driver.changePct != null ? (c.driver.changePct >= 0 ? '+' : '') + c.driver.changePct + '%' : 'n/a'} · ${c.driver.alignment}`} mono={false} />
       </div>
-      {c.underlying.entryTrigger && <p className="text-sm"><b>When to enter:</b> {c.underlying.entryTrigger} Before {c.lastEntry}.</p>}
-      <p className="text-sm">
+      {actionable&&c.underlying.entryTrigger && <p className="text-sm"><b>When to enter:</b> {c.underlying.entryTrigger} Before {c.lastEntry}.</p>}
+      {actionable?<p className="text-sm">
         <b>When and how to exit:</b> limit order near the bid during {c.exitWindow}. Exit at once if {c.symbol} trades {c.direction === 'CALL' ? 'below' : 'above'} {money(c.underlying.invalidation)}.
-      </p>
-      {c.underlying.targetBasis && <p className="text-xs text-gray-400">Target basis: {c.underlying.targetBasis}</p>}
+      </p>:<p className="text-sm text-amber-300">Research observation only. No entry or exit instruction; overnight strategy profitability has not been established.</p>}
+      {actionable&&c.underlying.targetBasis && <p className="text-xs text-gray-400">Target basis: {c.underlying.targetBasis}</p>}
 
       <details className="rounded-xl border border-tv-border p-3 text-sm">
         <summary className="cursor-pointer font-semibold">Why this setup · gates · scenarios</summary>
@@ -186,12 +189,12 @@ function CandidateCard({ c, onRecord }: { c: Candidate; onRecord: (c: Candidate)
       </details>
 
       <div className="flex flex-wrap gap-2">
-        <button className="btn btn-primary" disabled={!c.callout} onClick={() => void copy()} title={c.callout ? '' : 'Only actionable setups have a callout'}>
+        {actionable&&<button className="btn btn-primary" onClick={() => void copy()}>
           {copied ? 'Copied ✓' : 'Copy Trade Callout'}
-        </button>
+        </button>}
         {k && (
           <button className="btn" onClick={() => onRecord(c)}>
-            I bought this — monitor overnight
+            Monitor an existing position
           </button>
         )}
       </div>
@@ -373,7 +376,7 @@ export default function OvernightSwing() {
         <p className="label">Overnight options swing</p>
         <h1 className="text-2xl font-black">Overnight Swing</h1>
         <p className="text-sm text-gray-400">
-          Buy into the close, exit next morning. Real Tradier quotes only — when nothing qualifies, the answer is no trade.
+          Research and existing-position monitoring. New entry callouts are paused because the historical replay has not established an edge.
         </p>
       </header>
 
@@ -399,7 +402,7 @@ export default function OvernightSwing() {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <button className="btn btn-primary text-base px-5" disabled={loading} onClick={() => void scan(true)}>
-            {loading ? 'Scanning live quotes…' : 'Find Overnight Trade'}
+            {loading ? 'Scanning live quotes…' : 'Scan Research'}
           </button>
           <span className="text-xs text-gray-400">Budget {money(budget)} · cost is checked at the ask plus fees.</span>
         </div>
@@ -418,7 +421,7 @@ export default function OvernightSwing() {
                 Entry day {s.entryDate}{s.earlyClose ? ' · EARLY CLOSE' : ''} · options cutoffs {Math.floor(s.cutoffs.standard / 60) - 12}:{String(s.cutoffs.standard % 60).padStart(2, '0')} / {Math.floor(s.cutoffs.lateClose / 60) - 12}:{String(s.cutoffs.lateClose % 60).padStart(2, '0')} PM
               </p>
               <p className="text-sm">
-                Last entry (4:15 names): {s.secondsToLastEntry > 0 ? <Countdown seconds={s.secondsToLastEntry} startedAt={Date.parse(report.generatedAt)} /> : <span className="text-gray-400">not open now</span>}
+                Entry recommendations: <span className="text-amber-300">paused — research only</span>
               </p>
               <p className="text-xs text-gray-400">Exit: {s.exitWindow.start}–{s.exitWindow.end} on {s.exitDate}</p>
               {s.recap && <p className="text-xs text-amber-300">Market not open — levels are from the {s.barsSession} session.</p>}
@@ -488,7 +491,7 @@ export default function OvernightSwing() {
                 <p key={e.symbol} className="py-1 border-b border-tv-border text-xs">
                   <b className="inline-block w-12">{e.symbol}</b> cutoff {e.cutoff}
                   {e.lateClose ? ' · late close' : ''}
-                  {e.extendedHours ? ' · ext. hours' : ''} · <span className={e.entry.allowed ? 'text-emerald-300' : 'text-gray-400'}>{e.entry.allowed ? 'entry open' : 'no entry now'}</span>
+                  {e.extendedHours ? ' · ext. hours' : ''} · <span className="text-gray-400">{e.entry.allowed ? 'eligible hours (research only)' : 'outside eligible hours'}</span>
                 </p>
               ))}
             </div>
@@ -511,7 +514,7 @@ export default function OvernightSwing() {
         <div className="mt-2 space-y-2 text-gray-300">
           <p><b>3:00–3:30 PM:</b> market read (SPY/QQQ/IWM/DIA, breadth, VIX, futures, BTC). <b>3:30–3:45:</b> structure and momentum on every watchlist symbol. <b>3:45 PM until 3 min before each cutoff:</b> contracts chosen from live, timestamped quotes across 1–14 DTE (never expiring on or before the exit day).</p>
           <p><b>After 4:00 PM</b> only underlyings Robinhood flags for late-close options (until 4:15) can be entered. Early-close days shift every time by three hours.</p>
-          <p><b>Overnight:</b> listed options do not trade. The monitor shows the underlying (Blue Ocean ATS via Tiingo) and a theoretical option value. <b>Next day:</b> exit 9:30–10:00 AM on the next trading day.</p>
+          <p><b>Overnight:</b> listed options do not trade. The monitor shows the underlying (Blue Ocean ATS via Tiingo) and a theoretical option value. <b>Replay only:</b> the historical model uses a 9:30–10:00 AM next-session exit window; this is not an instruction.</p>
           {report?.disclosures.map((d) => <p key={d} className="text-xs text-gray-400">{d}</p>)}
         </div>
       </details>
