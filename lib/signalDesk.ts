@@ -52,6 +52,14 @@ function gammaContext(row:ScanRow,now:Date):string{
  const u=side(true),l=side(false);
  return (u?'Upper $'+u.strike.toFixed(2):'Upper —')+' · '+(l?'Lower $'+l.strike.toFixed(2):'Lower —')+' · gross concentration, not direction';
 }
+/** Existing watch contracts only; this never creates or qualifies an entry. */
+export function deskWatchContract(row:ScanRow,report:ScanReport,now:Date,budget:number,mode:ExpiryMode,decision:DeskDecision):TradierContract|null{
+ const session=equitySession(now),side=decision.side,ms=now.getTime();
+ if(decision.symbol!==row.symbol||decision.state!=='PREPARE'||!side||!decision.watch||!row.optionsOpen||!report.optionsOpen||session.session!=='REGULAR'||deskFeed(report,now).feed!=='CURRENT'||!rowFresh(row,report,now)||!positive(budget))return null;
+ const fresh={now,maxAgeSec:60},sign=side==='call'?1:-1;
+ const candidates=expiryCandidates(pickContracts(row.watchContracts?.[side]??[],side,session.todayEt,(session.closeMin??session.minutesEt)-session.minutesEt,fresh),mode,fresh);
+ return candidates.find(c=>positive(c.strike)&&positive(c.ask)&&c.ask*100+.10<=budget+1e-8&&Number.isFinite(c.volume)&&Number.isFinite(c.openInterest)&&Number.isFinite(c.delta)&&sign*c.delta!>0&&isoAge(c.bidTime,ms,60000)&&isoAge(c.askTime,ms,60000)&&c.symbol===row.symbol+c.expiration.slice(2).replace(/-/g,'')+(side==='call'?'C':'P')+String(Math.round(c.strike*1000)).padStart(8,'0'))??null;
+}
 export function decideDesk(row:ScanRow,report:ScanReport,now:Date,budget:number,mode:ExpiryMode):DeskDecision{
  const context=deskFeed(report,now),ms=now.getTime(),checks:DeskCheck[]=[];
  const base:DeskDecision={symbol:row.symbol,state:'WAIT',side:null,reason:'',price:row.price,quoteTime:row.quoteTime,plan:null,levels:null,contract:null,premium:null,checks,gamma:'Gross gamma unavailable',session:context.session,volume:null,watch:null};
