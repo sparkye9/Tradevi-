@@ -152,7 +152,8 @@ async function scan(now: Date): Promise<ScanReport> {
   const start = `${sess.startDate} ${pad(sess.startMinute)}`;
   const researchStart = regular ? date+' 04:00' : start;
   const end = `${clock.ymd} ${pad(clock.minutes)}`;
-  const nowSec = now.getTime() / 1000;
+  // Quotes arrive after the request starts. Judge their age at receipt, not before the network call.
+  const nowSec = Date.now() / 1000;
   const deadline=AbortSignal.timeout(19_000);
   const maxQuoteAge = regular ? QUOTE_MAX_AGE_S : EXT_QUOTE_MAX_AGE_S;
   const maxBarAge = regular ? BAR_MAX_AGE_S : EXT_BAR_MAX_AGE_S;
@@ -281,7 +282,26 @@ async function scan(now: Date): Promise<ScanReport> {
     }),
   );
 
-  return { ...base, status: 'LIVE', message: quotes.sourceError ?? '', rows };
+  // A slow chain request must not make a stale row look actionable in the final response.
+  const finishedSec = Date.now() / 1000;
+  for (const row of rows) {
+    const quoteAge = row.quoteTime ? finishedSec - Date.parse(row.quoteTime) / 1000 : Infinity;
+    const barAge = row.completedBarTime ? finishedSec - Date.parse(row.completedBarTime) / 1000 : Infinity;
+    if (row.fresh && !(quoteAge >= -5 && quoteAge <= maxQuoteAge && barAge >= 0 && barAge <= maxBarAge)) {
+      row.fresh = false;
+      row.reason = 'Underlying data aged during the scan — research only.';
+    }
+    if (!row.fresh) row.contracts = { call: [], put: [] };
+  }
+  const withPrices = rows.filter(r => r.price !== null && Number.isFinite(r.price) && r.price > 0 && !!r.quoteTime);
+  const withBars = rows.filter(r => !!r.completedBarTime);
+  const freshRows = rows.filter(r => r.fresh);
+  const unavailable = (!tiingo && !!quotes.sourceError) || !withPrices.length || !withBars.length;
+  const message = quotes.sourceError || (unavailable
+    ? (!withPrices.length ? 'Provider returned no timestamped underlying prices.' : 'Provider returned no completed session bars.')
+    : !freshRows.length ? 'Prices or bars are stale; no current entries. See each symbol for details.'
+    : freshRows.length < rows.length ? `${freshRows.length}/${rows.length} symbols have fresh data; other symbols are research only.` : '');
+  return { ...base, status: unavailable ? 'UNAVAILABLE' : 'LIVE', message, rows };
 }
 
 export async function GET(request: Request) {
