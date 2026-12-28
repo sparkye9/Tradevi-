@@ -3,7 +3,7 @@ import { useCallback,useEffect,useState } from 'react';
 import Link from 'next/link';
 import type { FinvizQuote,FinvizResult } from '@/lib/finviz';
 import type { TradierQuotesResult } from '@/lib/tradier';
-const symbols=['SPY','QQQ','NVDA','TSLA','AMD','AAPL','IWM','META','AMZN','MSFT','IBIT','MARA','RIOT','CLSK'];
+const symbols=['SPY','QQQ','IWM','XLF','NVDA','TSLA','AMD','AAPL','META','AMZN','MSFT','IBIT','MARA','RIOT','CLSK'];
 type Row={symbol:string;price:number|null;change:number|null;rvol:number|null;source:string;at:string|null;timeKind:string};
 const fmt=(n:number|null,d=2)=>n==null||!Number.isFinite(n)?'—':n.toFixed(d);
 export default function MarketWatch({side}:{side?:'call'|'put'}){
@@ -11,15 +11,32 @@ export default function MarketWatch({side}:{side?:'call'|'put'}){
   const load=useCallback(async(signal:AbortSignal)=>{
     setLoading(true);
     const params=symbols.join(',');
-    const read=async<T,>(url:string):Promise<T|null>=>{try{const r=await fetch(url,{cache:'no-store',signal});return r.ok?await r.json() as T:null;}catch{return null;}};
-    const [t,f]=await Promise.all([read<TradierQuotesResult>('/api/tradier/quotes?symbols='+params),read<FinvizResult<FinvizQuote>>('/api/finviz/screener?tickers='+params)]);
+    const read=async<T,>(url:string,ms:number):Promise<T|null>=>{
+      if(signal.aborted)return null;
+      const c=new AbortController(),abort=()=>c.abort();
+      signal.addEventListener('abort',abort,{once:true});
+      const timeout=setTimeout(abort,ms);
+      try{const r=await fetch(url,{cache:'no-store',signal:c.signal});return r.ok?await r.json() as T:null;}
+      catch{return null;}finally{clearTimeout(timeout);signal.removeEventListener('abort',abort);}
+    };
+    let t:TradierQuotesResult|null=null,f:FinvizResult<FinvizQuote>|null=null;
+    let completed=0;
+    const publish=()=>{
     if(signal.aborted)return;
     const list=symbols.map(symbol=>{
       const q=t?.quotes?.find(x=>x.symbol===symbol),s=f?.data?.find(x=>x.symbol===symbol);
       const tradier=q?.price!=null&&Number.isFinite(q.price);
       return {symbol,price:tradier?q!.price:s?.price??null,change:tradier?q!.changePercent:s?.changePercent??null,rvol:s?.rvol??null,source:tradier?'Tradier':s?.priceSource??f?.source??'Unavailable',at:tradier?q!.quoteTime:s?.quoteTime??null,timeKind:tradier?'Last trade':'Provider update'};
     });
-    setRows(list);setError(list.some(r=>r.price!=null)?'':(t?.sourceError||f?.sourceError||'Market feeds unavailable.'));setLoading(false);
+    if(list.some(r=>r.price!=null)||completed===2)setRows(list);
+    const hasPrices=list.some(r=>r.price!=null);
+    if(completed===2){setError(!hasPrices?(t?.sourceError||f?.sourceError||'Market feeds unavailable or timed out.'):(!t?.quotes?.some(q=>q.price!=null)?'Tradier quotes unavailable; showing fallback observations, not live entry prices.':''));setLoading(false);}
+    else if(hasPrices)setError('');
+    };
+    await Promise.all([
+      read<TradierQuotesResult>('/api/tradier/quotes?symbols='+params,8000).then(v=>{t=v;completed++;publish();}),
+      read<FinvizResult<FinvizQuote>>('/api/finviz/screener?tickers='+params,18000).then(v=>{f=v;completed++;publish();}),
+    ]);
   },[]);
   const [refresh,setRefresh]=useState(0);
   useEffect(()=>{const c=new AbortController();void load(c.signal);const timer=setInterval(()=>void load(c.signal),90_000);return()=>{c.abort();clearInterval(timer);};},[load,refresh]);
