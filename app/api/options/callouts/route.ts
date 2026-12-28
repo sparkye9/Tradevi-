@@ -281,7 +281,19 @@ async function scan(now: Date): Promise<ScanReport> {
     }),
   );
 
-  return { ...base, status: 'LIVE', message: quotes.sourceError ?? '', rows };
+  // A successful HTTP response is not proof that market data arrived.
+  // Keep individual observations, but do not label an empty provider result LIVE.
+  const priced = rows.filter(r => r.price != null && Number.isFinite(r.price) && r.price > 0 && r.quoteTime);
+  const freshRows = rows.filter(r => r.fresh);
+  const unavailable = priced.length === 0;
+  const message = quotes.sourceError || (unavailable
+    ? 'No usable timestamped underlying quotes returned by the provider.'
+    : freshRows.length === 0
+      ? 'Quotes received, but no current completed bars and fresh quotes agree. Observations only.'
+      : freshRows.length < rows.length
+        ? `Partial scan: ${freshRows.length}/${rows.length} symbols have fresh price and bar data.`
+        : '');
+  return { ...base, status: unavailable ? 'UNAVAILABLE' : 'LIVE', message, rows };
 }
 
 export async function GET(request: Request) {
