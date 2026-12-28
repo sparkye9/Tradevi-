@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type {ScanReport,ScanRow} from '../app/api/options/callouts/route';
 import type {PlannedTrade} from '../lib/tradePlan';
 import type {TradierContract} from '../lib/tradier';
-import {decideDesk,deskFeed,rankDesk} from '../lib/signalDesk';
+import {decideDesk,deskFeed,deskWatchContract,rankDesk} from '../lib/signalDesk';
 const at=new Date('2026-12-23T11:30:15-05:00'),ms=at.getTime();
 const iso=(offset=0)=>new Date(ms+offset).toISOString();
 const now=at;
@@ -98,3 +98,16 @@ assert.equal(deskFeed(partial,now).reason,partial.message);
 assert.equal(decideDesk(row,partial,now,25,'all').state,'TRIGGERED');
 assert.equal(decideDesk({...row,fresh:false},partial,now,25,'all').state,'WAIT');
 console.log('Provider error and partial-scan messages verified; stale or unavailable feeds cannot trigger entries.');
+
+// Watchlist data remains research only, even when a contract fits the budget.
+const watchRow={...row,trades:[],watchContracts:{call:[contract],put:[]}};
+const watchReport={...report,rows:[watchRow]};
+const watchRead=decideDesk(watchRow,watchReport,now,25,'1dte');
+assert.equal(watchRead.state,'PREPARE');
+assert.equal(watchRead.contract,null);
+assert.equal(deskWatchContract(watchRow,watchReport,now,25,'1dte',watchRead)?.symbol,contract.symbol);
+assert.equal(deskWatchContract(watchRow,watchReport,now,10,'1dte',watchRead),null);
+assert.equal(deskWatchContract(watchRow,{...watchReport,status:'UNAVAILABLE'},now,25,'1dte',watchRead),null);
+assert.equal(deskWatchContract({...watchRow,watchContracts:{call:[{...contract,bidTime:iso(-61000)}],put:[]}},watchReport,now,25,'1dte',watchRead),null);
+assert.equal(deskWatchContract(watchRow,watchReport,now,25,'0dte',watchRead),null);
+console.log('Early watch contract is budget- and quote-gated, never qualified as an entry.');
