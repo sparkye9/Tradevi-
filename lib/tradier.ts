@@ -343,7 +343,7 @@ export async function fetchTradierQuotes(symbols: string[]): Promise<TradierQuot
   try {
     const data = await tradierGet<{ quotes: { quote: QuoteRow | QuoteRow[] } | null }>(
       `/markets/quotes?symbols=${encodeURIComponent(symbols.join(','))}&greeks=false`,
-      token
+      token, AbortSignal.timeout(6000)
     );
     const raw = data.quotes?.quote;
     rows = raw == null ? [] : Array.isArray(raw) ? raw : [raw];
