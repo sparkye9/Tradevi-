@@ -188,6 +188,7 @@ export default function CommandCenterPage() {
   return (
     <div className="space-y-6 max-w-[1440px] mx-auto min-w-0">
       <SignalDesk />
+      <MarketWatch />
       <MarketRadar compact />
       <section className="space-y-3">
         <h2 className="text-lg font-bold">Session research</h2>
@@ -202,7 +203,7 @@ export default function CommandCenterPage() {
           ].map(([href,title,desc])=><Link key={href} href={href} className="card card-hover min-w-0 px-3 sm:px-4 py-4"><h3 className="font-bold text-sm sm:text-base">{title} <span aria-hidden="true" className="text-gray-500">→</span></h3><p className="text-xs text-gray-400 mt-1">{desc}</p></Link>)}
         </div>
       </section>
-      <ResearchDetails title="Market watch & options activity"><MarketWatch /><ActivityResearch /></ResearchDetails>
+      <ResearchDetails title="Detailed options activity"><ActivityResearch /></ResearchDetails>
       <ResearchDetails title="Daily checklist & journal"><ClientOnly fallback={<div className="h-64 skeleton" />}><Center /></ClientOnly></ResearchDetails>
       <ResearchDetails title="Tools & settings"><div className="flex flex-wrap gap-2">{[['/settings','Settings'],['/risk','Risk'],['/journal','Journal'],['/prop-firms','Accounts'],['/calendar','Calendar'],['/market-structure','Market structure'],['/futures/backtest','Backtest']].map(([href,label])=><Link className="btn min-h-[44px]" key={href} href={href}>{label}</Link>)}</div></ResearchDetails>
     </div>

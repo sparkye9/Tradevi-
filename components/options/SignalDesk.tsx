@@ -2,7 +2,7 @@
 import {useEffect,useMemo,useState} from 'react';
 import Link from 'next/link';
 import {Activity,ArrowDownRight,ArrowRight,ArrowUpRight,Check,CircleAlert,Clock3,RefreshCw,SlidersHorizontal} from 'lucide-react';
-import type {ScanReport} from '@/app/api/options/callouts/route';
+import type {ScanReport,ScanRow} from '@/app/api/options/callouts/route';
 import {decideDesk,deskFeed,rankDesk,DESK_CORE,type DeskDecision,type DeskState} from '@/lib/signalDesk';
 import {expiryLabel,type ExpiryMode} from '@/lib/optionPicks';
 import {etWallClock} from '@/lib/marketData/session';
@@ -46,6 +46,39 @@ function WatchRow({d}:{d:DeskDecision}){
   {d.checks.length>1&&<Evidence d={d}/>}
  </article>;
 }
+// Market observations are independent of option budget and entry qualification.
+function MarketObservations({rows,decisions,now}:{rows:ScanRow[];decisions:DeskDecision[];now:number}){
+ const by=new Map(decisions.map(d=>[d.symbol,d]));
+ const sorted=[...rows].sort((a,b)=>(DESK_CORE.includes(a.symbol)?DESK_CORE.indexOf(a.symbol):99)-(DESK_CORE.includes(b.symbol)?DESK_CORE.indexOf(b.symbol):99));
+ const fresh=(r:ScanRow)=>by.get(r.symbol)?.checks[0]?.pass===true;
+ const candidates=sorted.flatMap(r=>fresh(r)?(r.gr?.signals??[]).filter(g=>{
+  const age=now-Date.parse(g.stageAt),d=g.side==='call'?1:-1;
+  return ['DEVELOPING','READY','CONFIRMED'].includes(g.stage)&&Number.isFinite(age)&&age>=0&&age<=(g.stage==='CONFIRMED'?120000:1800000)&&[g.entry,g.stop,g.target].every(n=>Number.isFinite(n)&&n>0)&&d*(g.entry-g.stop)>0&&d*(g.target-g.entry)>0&&r.price!=null&&d*(r.price-g.stop)>0&&d*(g.target-r.price)>0;
+ }).map(g=>({r,g})):[]).sort((a,b)=>Number(b.g.stage==='CONFIRMED')-Number(a.g.stage==='CONFIRMED')||Number(b.g.stage==='READY')-Number(a.g.stage==='READY')||Date.parse(b.g.stageAt)-Date.parse(a.g.stageAt));
+ const ratio=(n:number|null|undefined)=>typeof n==='number'&&Number.isFinite(n)?n.toFixed(2)+'×':'—';
+ return <section className="card space-y-3">
+  <div><h2 className="text-lg font-bold">Market activity &amp; setup radar</h2><p className="text-xs text-gray-400">Independent of budget and trade filters. Price, structure and volume observations are not entry signals.</p></div>
+  {sorted.length===0?<p className="text-sm text-amber-200">Awaiting scanner data. Independent market watch is available below.</p>:<div className="grid grid-cols-2 lg:grid-cols-4 gap-2">{sorted.map(r=>{
+   const current=fresh(r),trend=current?r.gr?.trend5:undefined,rv=current?r.timeMatchedVolume?.ratio??r.tape?.relativeVolume:null;
+   return <div key={r.symbol} className="rounded-xl border border-tv-border p-3 min-w-0">
+    <div className="flex justify-between gap-1 flex-wrap"><Link className="font-bold text-sky-300" href={'/options?symbol='+encodeURIComponent(r.symbol)}>{r.symbol}</Link><span className={'text-[10px] '+(current?'text-emerald-300':'text-amber-200')}>{current?'Current':r.price!=null?'Reference':'Unavailable'}</span></div>
+    <p className="text-lg font-mono font-bold">{money(r.price)}</p><p className="text-[10px] text-gray-400">{time(r.quoteTime)} ET</p>
+    <p className="text-xs mt-2">5m <b className={trend==='bullish'?'text-emerald-300':trend==='bearish'?'text-rose-300':'text-gray-300'}>{trend??'—'}</b> · 15m {current?r.gr?.trend15??'—':'—'}</p>
+    <p className="text-xs text-gray-400">{current&&r.timeMatchedVolume?.ratio!=null?'Time-matched volume':'Recent volume'} {ratio(rv)}</p>
+    <p className="text-xs text-gray-400">VWAP {money(current?r.tape?.vwap:null)}</p>
+    {current&&r.activity&&<p className="text-xs text-gray-400">Put/call volume {r.activity.putCallRatio?.toFixed(2)??'—'}</p>}
+    {current&&by.get(r.symbol)?.gamma&&<p className="text-[10px] text-gray-400 mt-1">{by.get(r.symbol)?.gamma}</p>}
+   </div>;
+  })}</div>}
+  <div className="border-t border-tv-border pt-3"><h3 className="font-semibold">Developing patterns · research only ({candidates.length})</h3><p className="text-xs text-gray-400">Underlying watch levels, not option orders or qualified signals. Both directions remain visible.</p></div>
+  {candidates.length===0?<p className="text-sm text-gray-400">No current developing pattern in the sampled universe; market observations remain visible.</p>:<div className="grid gap-2 md:grid-cols-2">{candidates.slice(0,12).map(({r,g})=><article key={r.symbol+g.id} className="rounded-lg border border-tv-border p-3">
+   <div className="flex justify-between gap-2"><b>{r.symbol} <span className={g.side==='call'?'text-emerald-300':'text-rose-300'}>{g.side.toUpperCase()} BIAS</span></b><span className="text-xs text-amber-200">{g.stage==='CONFIRMED'?'Observed trigger':g.stage}</span></div>
+   <p className="text-sm text-gray-300">{g.pattern} · {time(g.stageAt)} ET</p><p className="text-xs text-gray-400 mt-1">Watch {money(g.entry)} · invalidation {money(g.stop)} · theoretical target {money(g.target)}</p>
+   <p className="text-xs text-gray-400">Pattern volume {ratio(g.volumeRatio)} · 5m {g.trend5} · 15m {g.trend15}</p>
+  </article>)}</div>}
+  {candidates.length>12&&<p className="text-xs text-gray-400">Showing 12 most recent/advanced patterns of {candidates.length}.</p>}
+ </section>;
+}
 export default function SignalDesk(){
  const [report,setReport]=useState<ScanReport|null>(null),[now,setNow]=useState(0),[busy,setBusy]=useState(true),[error,setError]=useState(''),[refresh,setRefresh]=useState(0);
  const [budget,setBudget]=useState('25'),[expiry,setExpiry]=useState<ExpiryMode>('all'),[filter,setFilter]=useState<'all'|'call'|'put'>('all'),[more,setMore]=useState(false);
@@ -61,7 +94,7 @@ export default function SignalDesk(){
    if(document.visibilityState==='hidden'){schedule();return;}
    running=true;last=Date.now();setBusy(true);
    try{const res=await fetch('/api/options/callouts',{cache:'no-store',signal:ctl.signal});if(!res.ok)throw Error('Signal scanner unavailable ('+res.status+').');const j=await res.json() as ScanReport;if(j.schema!=='tradevi.trade-plans.v2'||!Array.isArray(j.rows))throw Error('Invalid scanner response.');if(!ctl.signal.aborted){setReport(j);setError('');setNow(Date.now());cadence=Number.isFinite(j.refreshSec)?Math.max(30000,j.refreshSec*1000):30000;}}
-   catch(e){if(!ctl.signal.aborted){setError(e instanceof Error?e.message:'Signal scanner unavailable.');setReport(null);}}
+   catch(e){if(!ctl.signal.aborted){setError(e instanceof Error?e.message:'Signal scanner unavailable.');}}
    finally{running=false;if(!ctl.signal.aborted){setBusy(false);schedule();}}
   }
   const visible=()=>{if(document.visibilityState==='visible'&&Date.now()-last>=cadence)void load()};
@@ -91,6 +124,7 @@ export default function SignalDesk(){
  </div>
  <p className="text-xs text-gray-400">{report?.source??'Tradier core scan · BOATS when available'}{report?.quarterlyExpiration?' · Quarterly expiration: auction volume can distort signals.':''} · Research checks, not a proven options edge.</p>
  </section>
+ <MarketObservations rows={report?.rows??[]} decisions={decisions} now={now}/>
  <div className="rounded-xl border border-tv-border bg-tv-surface p-3 sm:p-4 flex flex-wrap gap-3 items-end">
  <div className="min-w-0 flex-1"><label className="text-xs font-semibold text-gray-400 flex items-center gap-1.5"><SlidersHorizontal size={13}/> Total contract budget</label><div className="mt-2 flex flex-wrap gap-2">{['25','35','50','100'].map(b=><button key={b} aria-pressed={budget===b} onClick={()=>updateBudget(b)} className={'btn min-h-[44px] px-3 '+(budget===b?'btn-primary':'')}>{'$'+b}</button>)}<label className="flex items-center gap-1"><span className="sr-only">Custom budget in dollars</span><input type="number" inputMode="decimal" min="1" step=".01" value={budget} onChange={e=>updateBudget(e.target.value)} className="input min-h-[44px] w-24" aria-label="Custom budget in dollars"/></label></div></div>
  <label className="block min-w-[132px] text-xs font-semibold text-gray-400">Expiration<select value={expiry} onChange={e=>updateExpiry(e.target.value as ExpiryMode)} className="input min-h-[44px] mt-2 font-sans"><option value="all">All sampled</option><option value="0dte">0DTE</option><option value="1dte">1DTE</option><option value="next-session">Next session</option></select></label>

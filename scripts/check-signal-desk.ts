@@ -88,3 +88,13 @@ const lateRow={...prow,powerTrades:[latePlan],quoteTime:ls(-5000),completedBarTi
 assert.notEqual(decideDesk(lateRow,{...report,asOf:ls(-15000)},late,25,'0dte').state,'TRIGGERED');
 assert.equal(deskFeed(report,new Date('2026-12-25T11:30:00-05:00')).feed,'CLOSED');
 console.log('Additional put symmetry, extended-hours research, 0DTE cutoff and holiday checks passed.');
+
+// Feed diagnostics must remain visible without weakening the entry gate.
+const failed:ScanReport={...report,status:'UNAVAILABLE',message:'Tradier quotes failed',rows:[]};
+assert.deepEqual(deskFeed(failed,now),{feed:'UNAVAILABLE',session:'REGULAR',reason:'Tradier quotes failed'});
+assert.equal(decideDesk(row,failed,now,25,'all').state,'WAIT');
+const partial:ScanReport={...report,message:'Partial scan: 1/2 symbols have fresh price and bar data.'};
+assert.equal(deskFeed(partial,now).reason,partial.message);
+assert.equal(decideDesk(row,partial,now,25,'all').state,'TRIGGERED');
+assert.equal(decideDesk({...row,fresh:false},partial,now,25,'all').state,'WAIT');
+console.log('Provider error and partial-scan messages verified; stale or unavailable feeds cannot trigger entries.');
