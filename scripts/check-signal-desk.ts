@@ -88,3 +88,10 @@ const lateRow={...prow,powerTrades:[latePlan],quoteTime:ls(-5000),completedBarTi
 assert.notEqual(decideDesk(lateRow,{...report,asOf:ls(-15000)},late,25,'0dte').state,'TRIGGERED');
 assert.equal(deskFeed(report,new Date('2026-12-25T11:30:00-05:00')).feed,'CLOSED');
 console.log('Additional put symmetry, extended-hours research, 0DTE cutoff and holiday checks passed.');
+
+// Failed/empty provider responses must not masquerade as a current scan.
+assert.equal(deskFeed({...report,status:'UNAVAILABLE',message:'Tradier HTTP 429',rows:[]},now).reason,'Tradier HTTP 429');
+assert.equal(deskFeed({...report,status:'LIVE',rows:[]},now).feed,'UNAVAILABLE');
+assert.equal(decide({fresh:false,reason:'No bars returned by Tradier'}).reason,'No bars returned by Tradier');
+assert.equal(decide({}, {status:'UNAVAILABLE',message:'Tradier timed out'}).state,'WAIT');
+console.log('Empty/error feeds fail closed and expose provider diagnostics.');
