@@ -35,7 +35,7 @@ export function deskFeed(report:ScanReport|null,now:Date,error=false):{feed:Desk
  if(s.kind==='CLOSED')return {feed:'CLOSED',session,reason:'Regular options entries are closed. Review the discovery radar and next-session research.'};
  const pause=scanPaused(s.kind,clock.minutes);
  if(pause)return {feed:'PAUSED',session,reason:pause};
- if(error||report?.status==='UNAVAILABLE')return {feed:'UNAVAILABLE',session,reason:'Live scanner unavailable. No entry recommendations.'};
+ if(error||report?.status==='UNAVAILABLE'||(report?.status==='LIVE'&&!report.rows.length))return {feed:'UNAVAILABLE',session,reason:report?.message||'Live scanner unavailable. No entry recommendations.'};
  if(!report)return {feed:'LOADING',session,reason:'Awaiting the current scanner response.'};
  if(report.status!=='LIVE'||report.session!==s.kind||report.sessionDate!==s.tradingDate||!positive(report.refreshSec)||!isoAge(report.asOf,now.getTime(),(report.refreshSec+60)*1000))return {feed:'STALE',session,reason:'No current session scan. Wait for fresh data.'};
  return {feed:'CURRENT',session,reason:session==='REGULAR'||session==='POWER'?'Fresh scanner response. Each symbol and option quote is independently checked.':'Underlying research only on this desk; dedicated extended-hours tools are separate.'};
@@ -56,10 +56,10 @@ export function decideDesk(row:ScanRow,report:ScanReport,now:Date,budget:number,
  const context=deskFeed(report,now),ms=now.getTime(),checks:DeskCheck[]=[];
  const base:DeskDecision={symbol:row.symbol,state:'WAIT',side:null,reason:'',price:row.price,quoteTime:row.quoteTime,plan:null,levels:null,contract:null,premium:null,checks,gamma:'Gross gamma unavailable',session:context.session,volume:null,watch:null};
  const out=(reason:string,extra:Partial<DeskDecision>={})=>({...base,reason,...extra});
- if(context.feed!=='CURRENT')return out(context.reason);
+ if(context.feed!=='CURRENT')return out(row.reason?context.reason+' · '+row.reason:context.reason);
  const fresh=rowFresh(row,report,now);
  checks.push({label:'Fresh price & completed bar',pass:fresh,detail:fresh?'Current session, verified timestamps':'Missing, stale or out-of-session price/bar'});
- if(!fresh)return out('Underlying quote or closed candle is not fresh.');
+ if(!fresh)return out(row.reason||'Underlying quote or closed candle is not fresh.');
  base.gamma=context.session==='REGULAR'||context.session==='POWER'?gammaContext(row,now):base.gamma;
  const regular=context.session==='REGULAR'||context.session==='POWER';
  const f=row.smartFlowV4;
