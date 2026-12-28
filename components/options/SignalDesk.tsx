@@ -3,10 +3,11 @@ import {useEffect,useMemo,useState} from 'react';
 import Link from 'next/link';
 import {Activity,ArrowDownRight,ArrowRight,ArrowUpRight,Check,CircleAlert,Clock3,RefreshCw,SlidersHorizontal} from 'lucide-react';
 import type {ScanReport,ScanRow} from '@/app/api/options/callouts/route';
-import {decideDesk,deskFeed,rankDesk,DESK_CORE,type DeskDecision,type DeskState} from '@/lib/signalDesk';
+import {decideDesk,deskFeed,deskWatchContract,rankDesk,DESK_CORE,type DeskDecision,type DeskState} from '@/lib/signalDesk';
 import {expiryLabel,type ExpiryMode} from '@/lib/optionPicks';
 import {etWallClock} from '@/lib/marketData/session';
 import OptionExitTargets from './OptionExitTargets';
+import type {TradierContract} from '@/lib/tradier';
 
 const money=(n:number|null|undefined)=>typeof n==='number'&&Number.isFinite(n)?'$'+n.toFixed(2):'—';
 const time=(s:string|null|undefined)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit',second:'2-digit'}):'—';
@@ -38,10 +39,11 @@ function QualifiedCard({d,now}:{d:DeskDecision;now:number}){
   <Link href={d.session==='POWER'?'/power-hour':d.side==='call'?'/calls':'/puts'} className="inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-sky-300">View source scanner <ArrowRight size={16}/></Link>
  </article>;
 }
-function WatchRow({d}:{d:DeskDecision}){
+function WatchRow({d,c}:{d:DeskDecision;c?:TradierContract|null}){
  return <article className="min-w-0 border-b border-tv-border last:border-b-0 py-3 px-1 sm:px-3">
   <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-3"><Link href={'/options?symbol='+encodeURIComponent(d.symbol)} className="font-bold text-base min-w-[48px]">{d.symbol}</Link><span className={'rounded-md border px-2 py-1 font-semibold text-[10px] '+stateTone(d)}>{stateName[d.state]}{d.side?' · '+direction(d):''}</span></div><div className="font-mono text-sm text-gray-300">{money(d.price)} <span className="text-[10px] text-gray-400">{time(d.quoteTime)} ET</span></div></div>
   <p className="text-sm text-gray-400 mt-2">{d.reason}</p>{d.watch&&<p className="mt-1 text-xs text-amber-200">Research watch level {money(d.watch.trigger)} · invalidation {money(d.watch.stop)} · not an entry</p>}
+  {c&&<p className="text-xs text-sky-200 mt-2">Contract to research: {money(c.strike)} {c.type.toUpperCase()} · {c.expiration} · bid {money(c.bid)} / ask {money(c.ask)} ({money(c.ask!*100+.10)} est. total). Quote {time(c.bidTime)} / {time(c.askTime)} ET. Watch only; wait for confirmation.</p>}
   {d.state==='MANAGE'&&d.levels&&<p className="mt-1 text-xs text-gray-300">Model invalidation {money(d.levels.stop)} · T1 {money(d.levels.target1)} · T2 {money(d.levels.target2)} · no new buy</p>}
   {d.checks.length>1&&<Evidence d={d}/>}
  </article>;
@@ -110,7 +112,10 @@ export default function SignalDesk(){
  const preparing=decisions.filter(d=>d.state==='PREPARE').length;
  const focus=qualified.filter(d=>filter==='all'||d.side===filter);
  const watch=decisions.filter(d=>d.state!=='TRIGGERED'&&d.state!=='READY').filter(d=>filter==='all'||d.side===filter||d.side===null);
- const watchSorted=[...watch.filter(d=>d.state!=='WAIT'),...watch.filter(d=>d.state==='WAIT').sort((a,b)=>(DESK_CORE.includes(a.symbol)?DESK_CORE.indexOf(a.symbol):99)-(DESK_CORE.includes(b.symbol)?DESK_CORE.indexOf(b.symbol):99))];
+ const watchSorted=[...watch.filter(d=>d.state==='PREPARE'),...watch.filter(d=>d.state!=='PREPARE'&&d.state!=='WAIT'),...watch.filter(d=>d.state==='WAIT').sort((a,b)=>(DESK_CORE.includes(a.symbol)?DESK_CORE.indexOf(a.symbol):99)-(DESK_CORE.includes(b.symbol)?DESK_CORE.indexOf(b.symbol):99))];
+ const developing=watchSorted.filter(d=>d.state!=='WAIT');
+ const waiting=watchSorted.filter(d=>d.state==='WAIT');
+ const watchContract=(d:DeskDecision)=>{const r=report?.rows.find(r=>r.symbol===d.symbol);return r&&report&&!error?deskWatchContract(r,report,new Date(now),budgetN,expiry,d):null;};
  const headline=context.feed==='CLOSED'?'Market closed':context.feed==='PAUSED'?'Scan paused':context.feed==='UNAVAILABLE'?'Feed unavailable':context.feed==='STALE'?'Waiting for fresh scan':context.feed==='LOADING'?'Connecting to scanner':freshCount===0?'No fresh underlying quotes':qualified.length?(triggered?triggered+' current model trigger'+(triggered===1?'':'s'):qualified.length+' qualified setup'+(qualified.length===1?'':'s')):preparing?'Preparing · wait for confirmation':'No qualified setup';
  return <section className="min-w-0 space-y-4">
  <header className="flex flex-wrap items-center justify-between gap-3">
@@ -124,7 +129,7 @@ export default function SignalDesk(){
  </div>
  <p className="text-xs text-gray-400">{report?.source??'Tradier core scan · BOATS when available'}{report?.quarterlyExpiration?' · Quarterly expiration: auction volume can distort signals.':''} · Research checks, not a proven options edge.</p>
  </section>
- <MarketObservations rows={report?.rows??[]} decisions={decisions} now={now}/>
+ <div className="flex gap-2 flex-wrap"><Link className="btn min-h-[44px]" href="/calls">Calls</Link><Link className="btn min-h-[44px]" href="/puts">Puts</Link><Link className="btn min-h-[44px]" href="/power-hour">Power Hour</Link><Link className="btn min-h-[44px]" href="/moonshot">Broad scanner</Link></div>
  <div className="rounded-xl border border-tv-border bg-tv-surface p-3 sm:p-4 flex flex-wrap gap-3 items-end">
  <div className="min-w-0 flex-1"><label className="text-xs font-semibold text-gray-400 flex items-center gap-1.5"><SlidersHorizontal size={13}/> Total contract budget</label><div className="mt-2 flex flex-wrap gap-2">{['25','35','50','100'].map(b=><button key={b} aria-pressed={budget===b} onClick={()=>updateBudget(b)} className={'btn min-h-[44px] px-3 '+(budget===b?'btn-primary':'')}>{'$'+b}</button>)}<label className="flex items-center gap-1"><span className="sr-only">Custom budget in dollars</span><input type="number" inputMode="decimal" min="1" step=".01" value={budget} onChange={e=>updateBudget(e.target.value)} className="input min-h-[44px] w-24" aria-label="Custom budget in dollars"/></label></div></div>
  <label className="block min-w-[132px] text-xs font-semibold text-gray-400">Expiration<select value={expiry} onChange={e=>updateExpiry(e.target.value as ExpiryMode)} className="input min-h-[44px] mt-2 font-sans"><option value="all">All sampled</option><option value="0dte">0DTE</option><option value="1dte">1DTE</option><option value="next-session">Next session</option></select></label>
@@ -135,6 +140,8 @@ export default function SignalDesk(){
  {context.feed==='CURRENT'&&focus.length>0?<div className="grid gap-3 xl:grid-cols-2">{focus.slice(0,more?focus.length:4).map(d=><QualifiedCard key={d.symbol} d={d} now={now}/>)}</div>:<div className="rounded-xl border border-tv-border bg-tv-surface p-4 sm:p-5 flex items-start gap-3"><div className="rounded-lg bg-white/5 p-2 text-amber-200"><Clock3 size={19}/></div><div><h3 className="font-semibold">{context.feed==='CURRENT'?'WAIT — no matching qualified signal':'No entry callout'}</h3><p className="text-sm text-gray-400 mt-1">{context.feed==='CURRENT'?'A price plan, closed structure, volume, live contract and a viable conditional T1 premium must all agree. Review the developing setups below.':context.reason}</p></div></div>}
  {focus.length>4&&<button className="btn min-h-[44px] w-full" onClick={()=>setMore(v=>!v)}>{more?'Show top four':'Show all '+focus.length+' qualified signals'}</button>}
  </div>
- {context.feed==='CURRENT'&&watchSorted.length>0&&<section className="card space-y-2"><div className="flex justify-between items-center"><h2 className="text-lg font-bold">Developing &amp; waiting</h2><span className="text-xs text-gray-400">{watchSorted.length} symbols</span></div><div>{watchSorted.slice(0,6).map(d=><WatchRow key={d.symbol} d={d}/>)}</div>{watchSorted.length>6&&<details><summary className="cursor-pointer min-h-[44px] flex items-center text-sky-300 text-sm font-semibold">Show {watchSorted.length-6} other scan results</summary>{watchSorted.slice(6).map(d=><WatchRow key={d.symbol} d={d}/>)}</details>}</section>}
+ {context.feed==='CURRENT'&&developing.length>0&&<section className="card space-y-2"><div className="flex justify-between items-center"><h2 className="text-lg font-bold">Developing setups &amp; model status</h2><span className="text-xs text-gray-400">{developing.length} symbols</span></div><div>{developing.map(d=><WatchRow key={d.symbol} d={d} c={watchContract(d)}/>)}</div></section>}
+ {context.feed==='CURRENT'&&waiting.length>0&&<details className="card"><summary className="cursor-pointer min-h-[44px] flex items-center text-sm font-semibold">Why {waiting.length} symbols are waiting</summary>{waiting.map(d=><WatchRow key={d.symbol} d={d}/>)}</details>}
+ <MarketObservations rows={report?.rows??[]} decisions={decisions} now={now}/>
  </section>;
 }
