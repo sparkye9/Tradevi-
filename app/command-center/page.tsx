@@ -22,6 +22,8 @@ const FOCUS = ['NQ', 'ES', 'YM', 'RTY', 'GC', 'SI', 'VIX', 'BTC', 'EURUSD', 'XAU
 
 const MILESTONES = [
   { at: 9 * 60 + 30, label: 'NY cash open' },
+  { at: 10 * 60, label: '10 AM setup' },
+  { at: 14 * 60, label: '2 PM setup' },
   { at: 14 * 60 + 38, label: 'Power Hour entry window' },
   { at: 15 * 60, label: 'Stock Power Hour' },
   { at: 16 * 60, label: 'Cash close' },
@@ -195,7 +197,8 @@ export default function CommandCenterPage() {
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
           {[
            ['/premarket-sniper','Pre-Market Sniper','Opening levels & preparation'],
-           ['/midday','11:30 Forecast','SPY / IWM experimental · QQQ research only'],
+           ['/10am','10 AM Setup','10:00–10:35 AM ET · timed research'],
+           ['/2pm','2 PM Setup','2:00–2:28 PM ET · timed research'],
            ['/power-hour','Power Hour','2:38–3:20 PM ET · alignment rules'],
            ['/robinhood-overnight','Robinhood Overnight','BOATS underlying outlook'],
            ['/overnight-swing','Overnight Swing','Research & existing-position monitoring'],

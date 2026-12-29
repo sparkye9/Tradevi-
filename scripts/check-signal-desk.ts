@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type {ScanReport,ScanRow} from '../app/api/options/callouts/route';
-import type {PlannedTrade} from '../lib/tradePlan';
+import type {PlanBar,PlannedTrade} from '../lib/tradePlan';
 import type {TradierContract} from '../lib/tradier';
 import {decideDesk,deskFeed,deskWatchContract,rankDesk} from '../lib/signalDesk';
 const at=new Date('2026-12-23T11:30:15-05:00'),ms=at.getTime();
@@ -55,10 +55,13 @@ const power=new Date('2026-12-23T14:45:15-05:00'),pm=power.getTime(),ps=(x:numbe
 const pp={...plan,createdAt:ps(-60000),events:[{...plan.events[0],at:ps(-15000)}],exitBy:'15:20 ET'};
 const pc={...contract,bidTime:ps(-5000),askTime:ps(-5000)};
 const pr={...report,asOf:ps(-15000)};
-const prow={...row,quoteTime:ps(-5000),completedBarTime:ps(-15000),trades:[pp],powerTrades:[],contracts:{call:[pc],put:[]},smartFlowV4:{...flow,observedAt:pm-15000}};
+const chart=(entryAt:string,up=true):PlanBar[]=>{const end=Date.parse(entryAt)/1000;return Array.from({length:40},(_,i)=>{const k=99.6+i*.01,d=up?1:-1,m=(n:number)=>up?n:200-n;return {time:end-(40-i)*60,open:m(k),close:m(k+.06),high:up?k+.08:200-(k-.02),low:up?k-.02:200-(k+.08),volume:i===39?2000:1000}})};
+const prow={...row,chartBars:chart(pp.events[0].at),quoteTime:ps(-5000),completedBarTime:ps(-15000),trades:[pp],powerTrades:[],contracts:{call:[pc],put:[]},smartFlowV4:{...flow,observedAt:pm-15000}};
 assert.equal(deskFeed(pr,power).session,'POWER');
 assert.notEqual(decideDesk(prow,pr,power,25,'all').state,'TRIGGERED'); // no ordinary plan substitution
-assert.notEqual(decideDesk({...prow,powerTrades:[pp]},pr,power,25,'all').state,'TRIGGERED'); // missing verified power gamma
+assert.notEqual(decideDesk({...prow,powerTrades:[pp],chartBars:[]},pr,power,25,'all').state,'TRIGGERED'); // no independent bar confirmation when gamma unavailable
+assert.equal(decideDesk({...prow,powerTrades:[pp]},pr,power,25,'all').state,'TRIGGERED'); // both held-volume close and independent Smart Flow agree despite no unsigned GEX
+assert.notEqual(decideDesk({...prow,powerTrades:[pp],smartFlowV4:undefined},pr,power,25,'all').state,'TRIGGERED');
 const gex:NonNullable<ScanRow['gex']>={expiration:'2026-12-23',asOf:ps(-15000),status:'CONFIRMED',reason:'fixture',side:'call',calls:10,puts:2,ratio:5,coverage:1,levels:[{strike:102,call:10,put:1,untouchedCall:true,untouchedPut:true},{strike:99,call:1,put:5,untouchedCall:true,untouchedPut:true}],trigger:100,invalidation:99,nearest:102,target:103,volumeRatio:2,checks:{imbalance:true,breakout:true,volume:true,target:true,data:true}};
 assert.equal(decideDesk({...prow,powerTrades:[pp],gex},pr,power,25,'all').state,'TRIGGERED');
 assert.notEqual(decideDesk({...prow,powerTrades:[pp],gex:{...gex,side:'put'}},pr,power,25,'all').state,'TRIGGERED');
@@ -84,7 +87,7 @@ const late=new Date('2026-12-23T15:10:15-05:00'),lm=late.getTime(),ls=(x:number)
 const latePlan={...pp,createdAt:ls(-60000),events:[{...pp.events[0],at:ls(-15000)}]};
 const lateGex={...gex,asOf:ls(-15000)};
 const sameDay={...contract,expiration:'2026-12-23',symbol:'SPY261223C00101000',delta:.3,bidTime:ls(-5000),askTime:ls(-5000)};
-const lateRow={...prow,powerTrades:[latePlan],quoteTime:ls(-5000),completedBarTime:ls(-15000),smartFlowV4:{...flow,observedAt:lm-15000},gex:lateGex,contracts:{call:[sameDay],put:[]}};
+const lateRow={...prow,powerTrades:[latePlan],quoteTime:ls(-5000),completedBarTime:ls(-15000),chartBars:chart(latePlan.events[0].at),smartFlowV4:{...flow,observedAt:lm-15000},gex:lateGex,contracts:{call:[sameDay],put:[]}};
 assert.notEqual(decideDesk(lateRow,{...report,asOf:ls(-15000)},late,25,'0dte').state,'TRIGGERED');
 assert.equal(deskFeed(report,new Date('2026-12-25T11:30:00-05:00')).feed,'CLOSED');
 console.log('Additional put symmetry, extended-hours research, 0DTE cutoff and holiday checks passed.');
@@ -111,3 +114,31 @@ assert.equal(deskWatchContract(watchRow,{...watchReport,status:'UNAVAILABLE'},no
 assert.equal(deskWatchContract({...watchRow,watchContracts:{call:[{...contract,bidTime:iso(-61000)}],put:[]}},watchReport,now,25,'1dte',watchRead),null);
 assert.equal(deskWatchContract(watchRow,watchReport,now,25,'0dte',watchRead),null);
 console.log('Early watch contract is budget- and quote-gated, never qualified as an entry.');
+
+// Timed profiles never borrow ordinary-session plans, never count pending
+// patterns as entries, and require a genuinely closed held trigger and volume.
+for(const [window,time,exit,key] of [
+ ['morning','2026-12-23T10:15:15-05:00','10:45 ET','morningTrades'],
+ ['afternoon','2026-12-23T14:15:15-05:00','14:38 ET','afternoonTrades']
+] as const){
+ const t=new Date(time),at=t.getTime(),stamp=(x:number)=>new Date(at+x).toISOString();
+ const p={...plan,createdAt:stamp(-60000),exitBy:exit,events:[{...plan.events[0],at:stamp(-15000)}]};
+ const bars=chart(p.events[0].at),c={...contract,bidTime:stamp(-5000),askTime:stamp(-5000)};
+ const rr={...row,[key]:[p],trades:[plan],chartBars:bars,quoteTime:stamp(-5000),completedBarTime:stamp(-15000),contracts:{call:[c],put:[]},smartFlowV4:undefined};
+ const rp={...report,asOf:stamp(-15000)};
+ const result=decideDesk(rr,rp,t,25,'all',window);
+ assert.equal(result.state,'TRIGGERED',window+' '+result.reason);
+ assert.ok(result.observedEntry);
+ assert.equal(decideDesk(rr,rp,t,10,'all',window).state,'PREPARE');
+ assert.ok(decideDesk(rr,rp,t,10,'all',window).observedEntry,'Underlying confirmation stays visible despite option budget');
+ assert.notEqual(decideDesk({...rr,[key]:[]},rp,t,25,'all',window).state,'TRIGGERED');
+ assert.notEqual(decideDesk({...rr,chartBars:[]},rp,t,25,'all',window).state,'TRIGGERED');
+ assert.notEqual(decideDesk({...rr,chartBars:bars.map(b=>({...b,volume:1000}))},rp,t,25,'all',window).state,'TRIGGERED');
+ assert.notEqual(decideDesk({...rr,chartBars:bars.slice(0,-1)},rp,t,25,'all',window).state,'TRIGGERED');
+ assert.notEqual(decideDesk({...rr,chartBars:[...bars.slice(0,-2),bars.at(-1)!]},rp,t,25,'all',window).state,'TRIGGERED');
+ assert.notEqual(decideDesk({...rr,price:99.4},rp,t,25,'all',window).state,'TRIGGERED');
+ const other=window==='morning'?'afternoon':'morning';
+ assert.equal(decideDesk(rr,rp,t,25,'all',other).state,'WAIT');
+ assert.equal(decideDesk({...rr,fresh:false},rp,t,25,'all',window).state,'WAIT');
+}
+console.log('Timed desk checks: 10 AM and 2 PM actual close, missing/gapped/low-volume bar, budget, no ordinary fallback and no early/late entry.');

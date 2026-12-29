@@ -15,6 +15,7 @@ import { REGISTRY } from '@/lib/overnightSwing/hours';
 import { OVERNIGHT_EXIT_MINUTE, PREMARKET_SCAN_START, scanPaused } from '@/lib/scanHours';
 import { TIINGO_REFRESH_S, TIINGO_SYMBOLS, fetchTiingoOvernightBars, tiingoKey } from '@/lib/marketData/tiingo';
 import { LIVE_PLAN, planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
+import {timedPlans} from '@/lib/sessionDesk';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,8 +24,6 @@ export const maxDuration = 30;
 const SYMBOLS = ['SPY', 'QQQ', 'IWM', 'XLF', 'NVDA', 'TSLA', 'AMD', 'AAPL', 'META', 'MSFT', 'AMZN', 'PLTR', 'IBIT', 'MARA', 'RIOT', 'CLSK'];
 const CORE_PREP = new Set(['SPY', 'QQQ', 'IWM', 'XLF']);
 const DEFAULT_REFRESH_S = 30;
-const POWER_START = 878; // 14:38 ET
-const POWER_EXIT = 920; // 15:20 ET
 const QUOTE_MAX_AGE_S = 45;
 const BAR_MAX_AGE_S = 90;
 // Pre-market, after-hours and overnight trade thinly: a minute can pass with no print.
@@ -53,6 +52,10 @@ export interface ScanRow {
   activity: ActivitySummary | null;
   trades: PlannedTrade[];
   powerTrades: PlannedTrade[];
+  morningTrades?: PlannedTrade[];
+  afternoonTrades?: PlannedTrade[];
+  /** Completed same-session minute bars, not live/forming or synthetic candles. */
+  chartBars?: PlanBar[];
   /** Liquid contracts (|delta| 0.20–0.70, fresh bid/ask timestamps) for sides with an active trade, highest delta first. Budget is applied by the page. */
   contracts: { call: TradierContract[]; put: TradierContract[] };
   /** Options tradable for this symbol right now (regular session, or the 7:30–9:25 ET extended options session for broker-eligible symbols). */
@@ -210,6 +213,7 @@ async function scan(now: Date): Promise<ScanReport> {
         }
         const last = bars[bars.length - 1];
         row.completedBarTime = new Date((last.time + 60) * 1000).toISOString();
+        row.chartBars=bars.slice(-120);
         const lastBarAge = nowSec - (last.time + 60);
         if (tiingo) {
           // No separate overnight quote: the latest completed trade bar is the price, stamped at its close.
@@ -232,14 +236,17 @@ async function scan(now: Date): Promise<ScanReport> {
           return sortTrades([...planTrades(bars, 'call', o), ...planTrades(bars, 'put', o)]);
         };
         row.trades = both({ exitMinute, sessionStart: sess.startMinute, earliestSetupMinute });
-        row.powerTrades = regular && closeMin === 960 ? both({ exitMinute: POWER_EXIT, earliestSetupMinute: POWER_START }) : [];
+        row.powerTrades = regular && closeMin === 960 ? timedPlans(bars,'power') : [];
+        row.morningTrades=regular&&closeMin===960?timedPlans(bars,'morning'):[];
+        row.afternoonTrades=regular&&closeMin===960?timedPlans(bars,'afternoon'):[];
+        const allTrades=row.trades.concat(row.powerTrades,row.morningTrades,row.afternoonTrades);
         row.reason = row.fresh
           ? row.trades.some((t) => t.active)
             ? 'Active plan — follow the entry and exit levels'
             : 'Scanning — no open setup right now'
           : `Data not fresh (quote ${Number.isFinite(quoteAge) ? Math.round(quoteAge) + 's' : 'missing'}, last bar ${Math.round(lastBarAge)}s old) — do not act on active plans`;
 
-        const activeSides = row.optionsOpen && row.fresh ? new Set(row.trades.concat(row.powerTrades).filter((t) => canOpenPlan(t, row.price, new Date())).map((t) => t.side)) : new Set<string>();
+        const activeSides = row.optionsOpen && row.fresh ? new Set(allTrades.filter((t) => canOpenPlan(t, row.price, new Date())).map((t) => t.side)) : new Set<string>();
         const grWatch = row.optionsOpen && row.fresh && row.gr.signals.some(s => s.stage === "READY" || s.stage === "CONFIRMED");
         const flowWatch = row.optionsOpen && row.fresh && row.smartFlow?.status === 'WATCH';
         if (prefetch || activeSides.size || grWatch || flowWatch) {
@@ -266,7 +273,7 @@ async function scan(now: Date): Promise<ScanReport> {
               };
               if (CORE_PREP.has(symbol) || grWatch || flowWatch) row.watchContracts = watch;
               for (const side of ['call', 'put'] as const) {
-                if (activeSides.has(side) && row.trades.concat(row.powerTrades).some(t => t.side === side && canOpenPlan(t, row.price, checkedAt))) row.contracts[side] = watch[side];
+                if (activeSides.has(side) && allTrades.some(t => t.side === side && canOpenPlan(t, row.price, checkedAt))) row.contracts[side] = watch[side];
               }
             }
             if (chain.failedExpirations?.length) row.reason += ' · Partial chain: ' + chain.failedExpirations.join(', ');

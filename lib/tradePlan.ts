@@ -103,6 +103,8 @@ export interface PlanOptions {
   trendFilter?: boolean;
   /** Final target in R (default 2; mean reversion still caps at VWAP). */
   target2R?: number;
+  /** Timed desks evaluate entry/exit deadlines at observed candle close, never the next minute. */
+  preciseCloseClock?: boolean;
 }
 
 const OPEN_MIN = 570; // 9:30 ET
@@ -434,7 +436,7 @@ export function planTrades(input: PlanBar[], side: PlanSide, opts: PlanOptions):
 
   for (let i = 15; i < bars.length; i++) {
     const b = bars[i];
-    const minute = rel(b.time, start);
+    const minute = rel(b.time, start)+(opts.preciseCloseClock?1:0);
     iNow = i;
 
     if (open) {

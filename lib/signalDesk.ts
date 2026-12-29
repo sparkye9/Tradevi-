@@ -9,13 +9,14 @@ import {equitySession,etWallClock,regularCloseMinutes} from './marketData/sessio
 import {boatsCalloutSession,calloutSession,inCalloutSession} from './overnightSession';
 import {scanPaused} from './scanHours';
 import {decidePowerHour,powerWindow} from './powerConviction';
+import {activeDeskWindow,timedPhase,closedEntryEvidence,SETUP_WINDOWS,type DeskWindow,type TimedDesk} from './sessionDesk';
 
 export type DeskState='TRIGGERED'|'READY'|'PREPARE'|'MANAGE'|'EXIT'|'WAIT';
 export type DeskSession='REGULAR'|'POWER'|'PREMARKET'|'AFTER_HOURS'|'OVERNIGHT'|'CLOSED';
 export type DeskFeed='CURRENT'|'CLOSED'|'PAUSED'|'STALE'|'UNAVAILABLE'|'LOADING';
 type Levels={entry:number;stop:number;target1:number;target2:number;exitBy?:string};
 export type DeskCheck={label:string;pass:boolean|null;detail:string};
-export type DeskDecision={symbol:string;state:DeskState;side:PlanSide|null;reason:string;price:number|null;quoteTime:string|null;plan:PlannedTrade|null;levels:Levels|null;contract:TradierContract|null;premium:ReturnType<typeof optionExitTargets>;checks:DeskCheck[];gamma:string;session:DeskSession;volume:number|null;watch:{trigger:number;stop:number}|null};
+export type DeskDecision={symbol:string;state:DeskState;side:PlanSide|null;reason:string;price:number|null;quoteTime:string|null;plan:PlannedTrade|null;levels:Levels|null;contract:TradierContract|null;premium:ReturnType<typeof optionExitTargets>;checks:DeskCheck[];gamma:string;session:DeskSession;volume:number|null;watch:{trigger:number;stop:number}|null; observedEntry?:string; window?:TimedDesk|'regular'; };
 export const DESK_CORE=['SPY','QQQ','IWM','XLF','NVDA','TSLA','AMD','AAPL'];
 const positive=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>0;
 const age=(stamp:number,now:number,max:number)=>Number.isFinite(stamp)&&now-stamp>=0&&now-stamp<=max;
@@ -60,9 +61,13 @@ export function deskWatchContract(row:ScanRow,report:ScanReport,now:Date,budget:
  const candidates=expiryCandidates(pickContracts(row.watchContracts?.[side]??[],side,session.todayEt,(session.closeMin??session.minutesEt)-session.minutesEt,fresh),mode,fresh);
  return candidates.find(c=>positive(c.strike)&&positive(c.ask)&&c.ask*100+.10<=budget+1e-8&&Number.isFinite(c.volume)&&Number.isFinite(c.openInterest)&&Number.isFinite(c.delta)&&sign*c.delta!>0&&isoAge(c.bidTime,ms,60000)&&isoAge(c.askTime,ms,60000)&&c.symbol===row.symbol+c.expiration.slice(2).replace(/-/g,'')+(side==='call'?'C':'P')+String(Math.round(c.strike*1000)).padStart(8,'0'))??null;
 }
-export function decideDesk(row:ScanRow,report:ScanReport,now:Date,budget:number,mode:ExpiryMode):DeskDecision{
+export function decideDesk(row:ScanRow,report:ScanReport,now:Date,budget:number,mode:ExpiryMode,requested:DeskWindow='auto'):DeskDecision{
  const context=deskFeed(report,now),ms=now.getTime(),checks:DeskCheck[]=[];
- const base:DeskDecision={symbol:row.symbol,state:'WAIT',side:null,reason:'',price:row.price,quoteTime:row.quoteTime,plan:null,levels:null,contract:null,premium:null,checks,gamma:'Gross gamma unavailable',session:context.session,volume:null,watch:null};
+ const chosen=requested==='auto'||requested==='regular'&&activeDeskWindow(now)==='power'?activeDeskWindow(now):requested;
+ const timed=chosen!=='regular';
+ const phase=timed?timedPhase(chosen,now):null;
+ const power=chosen==='power';
+ const base:DeskDecision={symbol:row.symbol,state:'WAIT',side:null,reason:'',price:row.price,quoteTime:row.quoteTime,plan:null,levels:null,contract:null,premium:null,checks,gamma:'Gross gamma unavailable',session:context.session,volume:null,watch:null,window:chosen};
  const out=(reason:string,extra:Partial<DeskDecision>={})=>({...base,reason,...extra});
  if(context.feed!=='CURRENT')return out(context.reason);
  const fresh=rowFresh(row,report,now);
@@ -70,6 +75,8 @@ export function decideDesk(row:ScanRow,report:ScanReport,now:Date,budget:number,
  if(!fresh)return out('Underlying quote or closed candle is not fresh.');
  base.gamma=context.session==='REGULAR'||context.session==='POWER'?gammaContext(row,now):base.gamma;
  const regular=context.session==='REGULAR'||context.session==='POWER';
+ if(timed&&phase==='closed')return out('Full regular session required for this timed setup.');
+ if(timed&&phase==='before')return out(SETUP_WINDOWS[chosen].label+' opens at '+SETUP_WINDOWS[chosen].range.split(' · ')[0]+' ET; no early entry.');
  const f=row.smartFlowV4;
  const fFresh=!!f&&f.observedAt!=null&&age(f.observedAt,ms,90000);
  const fp=fFresh&&f?.plan&&['PREPARE','TRIGGERED','MANAGE'].includes(f.status)?f.plan:null;
@@ -80,46 +87,59 @@ export function decideDesk(row:ScanRow,report:ScanReport,now:Date,budget:number,
  const early=()=>{if(!fp||!fs||!positive(fp.trigger)||!positive(fp.stop)|| (fs==='call'?fp.trigger<=fp.stop:fp.trigger>=fp.stop))return out('No current aligned price setup.');
   return out('Early '+fp.kind.toLowerCase()+' structure. Wait for closed-bar trigger and volume.',{state:'PREPARE',side:fs,watch:{trigger:fp.trigger,stop:fp.stop}});};
  if(!regular)return fp?out('Extended-session structure only; no new option entry on Command.',{state:'PREPARE',side:fs,watch:positive(fp.trigger)&&positive(fp.stop)?{trigger:fp.trigger,stop:fp.stop}:null}):out('Extended-session research. No current option entry.');
- const plans=(context.session==='POWER'?row.powerTrades:row.trades).filter(p=>p.active&&['SETUP','ENTERED','T1 HIT'].includes(p.status)&&isoAge(p.createdAt,ms,24*3600000)&&etWallClock(new Date(p.createdAt)).ymd===etWallClock(now).ymd&&deadlineOK(p,now)&&levelOK(p,p.side));
+ const selectedPlans=chosen==='power'?row.powerTrades:chosen==='morning'?row.morningTrades??[]:chosen==='afternoon'?row.afternoonTrades??[]:row.trades;
+ if(timed&&phase==='after'){
+  const recap=selectedPlans.find(p=>isoAge(p.createdAt,ms,24*3600000)&&levelOK(p,p.side));
+  return recap?out('Timed window complete · historical model '+recap.status+'; no new option entry.',{state:'EXIT',side:recap.side,plan:recap,levels:{entry:recap.entry,stop:recap.stop,target1:recap.target1,target2:recap.target2,exitBy:recap.exitBy}}):out('Timed window complete; no recorded setup.');
+ }
+ const plans=selectedPlans.filter(p=>p.active&&['SETUP','ENTERED','T1 HIT'].includes(p.status)&&isoAge(p.createdAt,ms,24*3600000)&&etWallClock(new Date(p.createdAt)).ymd===etWallClock(now).ymd&&deadlineOK(p,now)&&levelOK(p,p.side)&&(!timed||(etWallClock(new Date(p.createdAt)).minutes>=SETUP_WINDOWS[chosen].start&&p.exitBy===String(Math.floor(SETUP_WINDOWS[chosen].exit/60)).padStart(2,'0')+':'+String(SETUP_WINDOWS[chosen].exit%60).padStart(2,'0')+' ET')));
  const sides=new Set(plans.map(p=>p.side));
  if(sides.size>1)return out('Conflicting active call and put plans; no new entry.');
  const plan=[...plans].sort((a,b)=>Number(b.status!=='SETUP')-Number(a.status!=='SETUP')||Date.parse(b.createdAt)-Date.parse(a.createdAt))[0];
  if(!plan){
-  const ended=(context.session==='POWER'?row.powerTrades:row.trades).filter(p=>!p.active&&['TARGET HIT','STOPPED','BREAKEVEN','TIME EXIT'].includes(p.status)&&p.events.some(e=>['T2','STOP','BREAKEVEN','TIME EXIT'].includes(e.type)&&isoAge(e.at,ms,90000))).sort((a,b)=>Date.parse(b.events.at(-1)!.at)-Date.parse(a.events.at(-1)!.at))[0];
-  return ended?out('Recent model exit: '+ended.status+'. Applies only to that model, not your broker holdings.',{state:'EXIT',side:ended.side}):early();
+  const ended=selectedPlans.filter(p=>!p.active&&['TARGET HIT','STOPPED','BREAKEVEN','TIME EXIT'].includes(p.status)&&p.events.some(e=>['T2','STOP','BREAKEVEN','TIME EXIT'].includes(e.type)&&isoAge(e.at,ms,90000))).sort((a,b)=>Date.parse(b.events.at(-1)!.at)-Date.parse(a.events.at(-1)!.at))[0];
+  return ended?out('Recent model exit: '+ended.status+'. Applies only to that model, not your broker holdings.',{state:'EXIT',side:ended.side,plan:ended,levels:{entry:ended.entry,stop:ended.stop,target1:ended.target1,target2:ended.target2,exitBy:ended.exitBy}}):timed?out(phase==='manage'?'Entry cutoff passed; no active timed plan.':'No aligned price plan in this timed window yet.'):early();
  }
  const side=plan.side,d=side==='call'?1:-1,spot=row.price!;
  const levels:Levels={entry:plan.entry,stop:plan.stop,target1:plan.target1,target2:plan.target2,exitBy:plan.exitBy};
  const hasEntry=plan.status==='ENTERED'||plan.status==='T1 HIT';
+ const own=timed?closedEntryEvidence(plan,row.chartBars,now):null;
+ if(hasEntry&&own)base.observedEntry=own.at;
  if(hasEntry&&!plan.events.some(e=>e.type==='ENTRY'&&isoAge(e.at,ms,24*3600000)))return out('Model entry timestamp missing or not yet observed.');
- if(d*(spot-plan.stop)<=0)return out('Underlying invalidation crossed; no new entry.',{state:hasEntry?'EXIT':'WAIT',side});
- const entryOK=canOpenPlan(plan,spot,now)&&d*(plan.target1-spot)>0;
+ if(d*(spot-plan.stop)<=0)return out('Underlying invalidation crossed; no new entry.',{state:hasEntry?'EXIT':'WAIT',side,plan,levels});
+ if(timed&&phase==='manage')return out('New-entry cutoff passed; manage prior model only.',{state:hasEntry?'MANAGE':'WAIT',side,plan,levels});
+ const entryOK=canOpenPlan(plan,spot,now)&&d*(plan.target1-spot)>0&&(!timed||!hasEntry||Math.abs(spot-plan.entry)<=Math.abs(plan.entry-plan.stop)*.25);
  checks.push({label:'Price plan / entry zone',pass:entryOK,detail:entryOK?'Original trigger and anti-chase zone intact':'Entry closed, invalidated or too far advanced'});
  if(!entryOK)return out(hasEntry?'Model trade already progressed. Manage only; do not chase.':'Original entry zone no longer valid.',{state:hasEntry?'MANAGE':'WAIT',side,plan:hasEntry?plan:null,levels:hasEntry?levels:null});
- if(fs&&fs!==side)return out('Fresh Smart Flow conflicts with the price plan; wait for alignment.');
- const flowConfirmed=!!fs&&fs===side&&flowAligned&&f?.status!=='PREPARE';
- const volumeOK=flowVolume!==null&&flowVolume>=1.2;
- checks.push({label:'Closed structure + direction',pass:flowConfirmed,detail:flowConfirmed?'Smart Flow and completed higher-timeframe structure agree':'Awaiting same-side closed-bar confirmation'});
- checks.push({label:'Volume confirmation',pass:volumeOK,detail:flowVolume===null?'No verified relative minute volume':flowVolume.toFixed(2)+'× recent completed-minute median'});
- if(context.session==='POWER'){
+ if(fs&&fs!==side)return out('Fresh Smart Flow conflicts with the price plan; wait for alignment.',timed?{side,plan,levels}:{});
+ const flowConfirmed=!!fs&&fs===side&&flowAligned&&f?.status!=='PREPARE'||!!own;
+ const volumeOK=flowVolume!==null&&flowVolume>=1.2||!!own;
+ if(own)base.volume=own.volumeX;
+ checks.push({label:'Closed structure + direction',pass:flowConfirmed,detail:flowConfirmed?own?'Original entry candle held trigger with closed 5m structure':'Smart Flow and completed higher-timeframe structure agree':'Awaiting same-side closed-bar confirmation'});
+ checks.push({label:'Volume confirmation',pass:volumeOK,detail:base.volume===null?'No verified relative minute volume':base.volume.toFixed(2)+'× recent completed-minute median'});
+ if(power){
   const p=decidePowerHour(row,report,now);
   checks.push({label:'Power Hour rules',pass:p.confirmed,detail:p.reason});
   // Use the same plan, not a different ordinary-session trade.
-  if(!p.confirmed||p.plan?.id!==plan.id)return out(p.reason,{state:p.state==='MANAGE'?'MANAGE':'PREPARE',side,plan,levels:p.state==='MANAGE'?levels:null});
+  if(!p.confirmed||p.plan?.id!==plan.id)return out(p.reason,{state:p.state==='MANAGE'?'MANAGE':'PREPARE',side,plan,levels});
  }
- if(!flowConfirmed||!volumeOK)return out('Price plan detected; wait for same-side structure and volume confirmation.',{state:'PREPARE',side,plan,watch:{trigger:plan.entry,stop:plan.stop}});
- if(!row.optionsOpen||!report.optionsOpen)return out('Underlying confirmed, but options window is not verified open.',{state:'PREPARE',side,plan});
+ if(!flowConfirmed||!volumeOK)return out('Price plan detected; wait for same-side structure and volume confirmation.',{state:'PREPARE',side,plan,levels,watch:{trigger:plan.entry,stop:plan.stop}});
+ if(!row.optionsOpen||!report.optionsOpen)return out('Underlying confirmed, but options window is not verified open.',{state:'PREPARE',side,plan,levels});
  const s=equitySession(now),freshness={now,maxAgeSec:60};
  const liquid=expiryCandidates(pickContracts(row.contracts[side],side,s.todayEt,(s.closeMin??s.minutesEt)-s.minutesEt,freshness),mode,freshness);
  // The contract must fit the entire displayed estimated budget; limit modeling
  // remains conditional, not a forecast. Bound calculations to six liquid fits.
  const fits=liquid.filter(c=>positive(c.strike)&&positive(c.ask)&&c.ask*100+.10<=budget+1e-8&&Number.isFinite(c.volume)&&Number.isFinite(c.openInterest)&&Number.isFinite(c.delta)&&d*c.delta!>0&&isoAge(c.bidTime,ms,60000)&&isoAge(c.askTime,ms,60000)&&c.symbol===row.symbol+c.expiration.slice(2).replace(/-/g,'')+(side==='call'?'C':'P')+String(Math.round(c.strike*1000)).padStart(8,'0')).sort((a,b)=>Number(a.expiration===s.todayEt)-Number(b.expiration===s.todayEt)).slice(0,6);
  checks.push({label:'Executable quote / budget',pass:fits.length>0,detail:fits.length?'Fresh two-sided quote; spread/volume/OI/delta and cost gates passed':'No sampled fresh liquid quote within budget and expiry'});
- if(!fits.length)return out('Direction aligns, but no fresh liquid contract meets this budget and expiry.',{state:'PREPARE',side,plan});
+ if(!fits.length)return out('Direction aligns, but no fresh liquid contract meets this budget and expiry.',{state:'PREPARE',side,plan,levels});
  let match:{c:TradierContract;premium:NonNullable<ReturnType<typeof optionExitTargets>>}|null=null;
- for(const c of fits){const premium=optionExitTargets(c,spot,levels,now,15,.01);if(premium?.t1?.profitable&&premium.t1.limit!==null){match={c,premium};break;}}
- checks.push({label:'Conditional premium at T1',pass:!!match,detail:match?'Positive modeled exit after spread, fees and IV-crush assumption':'No positive verifiable 15-minute T1 scenario in bounded sample'});
- if(!match)return out('Option target model is unavailable or not positive under 15-minute IV-crush stress. Research only.',{state:'PREPARE',side,plan});
+ const m=/^(\d{2}):(\d{2})/.exec(plan.exitBy)!;
+ const remaining=Number(m[1])*60+Number(m[2])-etWallClock(now).minutes;
+ const horizon=timed&&remaining<=15?5:15;
+ for(const c of fits){const premium=optionExitTargets(c,spot,levels,now,horizon,.01);if(premium?.t1?.profitable&&premium.t1.limit!==null){match={c,premium};break;}}
+ checks.push({label:'Conditional premium at T1',pass:!!match,detail:match?'Positive modeled exit after spread, fees and IV-crush assumption':'No positive verifiable '+horizon+'-minute T1 scenario in bounded sample'});
+ if(!match)return out('Option target model unavailable or not positive under '+horizon+'-minute IV-crush stress. Research only.',{state:'PREPARE',side,plan,levels});
+ if(hasEntry&&timed&&!own)return out('Model level touched; awaiting a recent held close, five-minute structure and trigger volume.',{state:'PREPARE',side,plan,levels});
  return out(hasEntry?'Fresh modeled entry; structure, volume, contract and conditional premium checks align.':'Qualified plan; wait for the original trigger, not an entry yet.',{state:hasEntry?'TRIGGERED':'READY',side,plan,levels,contract:match.c,premium:match.premium});
 }
 const ranks:Record<DeskState,number>={TRIGGERED:0,READY:1,MANAGE:2,EXIT:3,PREPARE:4,WAIT:5};
