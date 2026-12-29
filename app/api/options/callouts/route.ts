@@ -16,6 +16,7 @@ import { OVERNIGHT_EXIT_MINUTE, PREMARKET_SCAN_START, scanPaused } from '@/lib/s
 import { TIINGO_REFRESH_S, TIINGO_SYMBOLS, fetchTiingoOvernightBars, tiingoKey } from '@/lib/marketData/tiingo';
 import { LIVE_PLAN, planTrades, sortTrades, type PlanBar, type PlannedTrade } from '@/lib/tradePlan';
 import {timedPlans} from '@/lib/sessionDesk';
+import {researchIdeas} from '@/lib/watchResearch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -64,6 +65,7 @@ export interface ScanRow {
   gex?: GexRead;
   timeMatchedVolume?: TimeMatchedVolume | null;
   watchContracts?: { call: TradierContract[]; put: TradierContract[] };
+  watchChain?: {status:'NOT_REQUESTED'|'SAMPLED'|'PARTIAL'|'UNAVAILABLE'|'STALE'|'CLOSED';reason:string;checkedAt?:string};
   gr?: GRReport;
   smartFlow?: FlowRead;
   smartFlowV4?: V4Read;
@@ -178,6 +180,7 @@ async function scan(now: Date): Promise<ScanReport> {
         trades: [],
         powerTrades: [],
         contracts: { call: [], put: [] },
+        watchChain:{status:'NOT_REQUESTED',reason:'No near structure or active trade plan sampled for this symbol.'},
         optionsOpen: regular || (extOptions && !!REGISTRY[symbol]?.extendedHours),
       };
       const fetchOptions = () => fetchTradierOptions(symbol, { minDelta: MIN_PICK_DELTA, maxDelta: 0.7, pennyMode: true, includeGamma: CORE_PREP.has(symbol), signal:deadline });
@@ -249,13 +252,20 @@ async function scan(now: Date): Promise<ScanReport> {
         const activeSides = row.optionsOpen && row.fresh ? new Set(allTrades.filter((t) => canOpenPlan(t, row.price, new Date())).map((t) => t.side)) : new Set<string>();
         const grWatch = row.optionsOpen && row.fresh && row.gr.signals.some(s => s.stage === "READY" || s.stage === "CONFIRMED");
         const flowWatch = row.optionsOpen && row.fresh && row.smartFlow?.status === 'WATCH';
-        if (prefetch || activeSides.size || grWatch || flowWatch) {
-          const chain = (prefetch ? await prefetch : null) ?? (activeSides.size || grWatch || flowWatch ? await fetchOptions() : null);
+        // Also sample current near developing structure / recent V4 trigger. The same
+        // existing provider deadline, bounded symbols and liquid contract gates apply.
+        const independentWatch=!!(row.optionsOpen&&row.fresh&&researchIdeas(row,now).length);
+        const watchRequested=!!(prefetch||activeSides.size||grWatch||flowWatch||independentWatch);
+        if(!row.optionsOpen)row.watchChain={status:'CLOSED',reason:'Options session not verified open.'};
+        else if(!row.fresh)row.watchChain={status:'STALE',reason:'Underlying quote or completed bar not fresh.'};
+        if (watchRequested) {
+          row.watchChain={status:'UNAVAILABLE',reason:'Option chain request did not return verified data.'};
+          const chain = (prefetch ? await prefetch : null) ?? (activeSides.size || grWatch || flowWatch || independentWatch ? await fetchOptions() : null);
           const checkedAt = new Date();
           const quoteAgeNow = row.quoteTime ? (checkedAt.getTime() - Date.parse(row.quoteTime)) / 1000 : Infinity;
           const barAgeNow = checkedAt.getTime() / 1000 - (last.time + 60);
           row.fresh = row.fresh && quoteAgeNow >= -5 && quoteAgeNow <= maxQuoteAge && barAgeNow <= maxBarAge;
-          if (!row.fresh) row.reason = 'Underlying data aged during the scan — no actionable contract.';
+          if (!row.fresh) {row.reason = 'Underlying data aged during the scan — no actionable contract.';row.watchChain={status:'STALE',reason:'Underlying data aged during chain scan.',checkedAt:checkedAt.toISOString()};}
           if (chain && !chain.sourceError && row.fresh) {
             row.activity = chain.activity ?? null;
             if (chain.gammaLegs && row.price != null) {
@@ -271,13 +281,15 @@ async function scan(now: Date): Promise<ScanReport> {
                 call: pickContracts(chain.contracts, 'call', date, minutesLeft, fresh),
                 put: pickContracts(chain.contracts, 'put', date, minutesLeft, fresh),
               };
-              if (CORE_PREP.has(symbol) || grWatch || flowWatch) row.watchContracts = watch;
+              row.watchContracts=watch;
+              row.watchChain={status:chain.failedExpirations?.length?'PARTIAL':'SAMPLED',reason:chain.failedExpirations?.length?'Some sampled expirations were unavailable; only verified returned contracts are shown.':'Sampled chain; only timestamped, liquid eligible quotes returned.',checkedAt:checkedAt.toISOString()};
               for (const side of ['call', 'put'] as const) {
                 if (activeSides.has(side) && allTrades.some(t => t.side === side && canOpenPlan(t, row.price, checkedAt))) row.contracts[side] = watch[side];
               }
-            }
+            } else row.watchChain={status:'CLOSED',reason:'Options window closed during scan.',checkedAt:checkedAt.toISOString()};
             if (chain.failedExpirations?.length) row.reason += ' · Partial chain: ' + chain.failedExpirations.join(', ');
           } else if (chain?.sourceError) {
+            row.watchChain={status:'UNAVAILABLE',reason:'Provider chain unavailable; no current option quote shown.',checkedAt:checkedAt.toISOString()};
             row.reason += ' · ' + chain.sourceError;
           }
         }

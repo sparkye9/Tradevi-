@@ -142,3 +142,31 @@ for(const [window,time,exit,key] of [
  assert.equal(decideDesk({...rr,fresh:false},rp,t,25,'all',window).state,'WAIT');
 }
 console.log('Timed desk checks: 10 AM and 2 PM actual close, missing/gapped/low-volume bar, budget, no ordinary fallback and no early/late entry.');
+
+// Independent near-level research must not become a qualifying trade or bypass quote gates.
+import {researchIdeas} from '../lib/watchResearch';
+import {deskResearchChain} from '../lib/signalDesk';
+const readyGR={signals:[{id:'watch',side:'call',stage:'READY',pattern:'Structure + FVG',entry:100.01,stop:99.3,target:102,stageAt:iso(-15000),volumeRatio:1.5}]} as NonNullable<ScanRow['gr']>;
+const independent={...row,trades:[],gr:readyGR,smartFlowV4:undefined,watchContracts:{call:[contract],put:[]},watchChain:{status:'SAMPLED' as const,reason:'verified sample'}};
+const ideas=researchIdeas(independent,now);
+assert.equal(ideas.length,1);assert.equal(ideas[0].stage,'WATCH');assert.equal(ideas[0].trigger,100.01);
+assert.equal(decideDesk(independent,report,now,25,'all').state,'WAIT');
+assert.equal(deskResearchChain(independent,report,now,25,'all','call').contract?.symbol,contract.symbol);
+assert.equal(deskResearchChain(independent,report,now,10,'all','call').contract,null);
+assert.match(deskResearchChain(independent,report,now,10,'all','call').reason,/above your budget/);
+assert.equal(deskResearchChain(independent,report,now,25,'0dte','call').contract,null);
+assert.equal(deskResearchChain({...independent,watchContracts:{call:[{...contract,bidTime:iso(-61000)}],put:[]}},report,now,25,'all','call').contract,null);
+assert.equal(deskResearchChain({...independent,watchContracts:{call:[{...contract,ask:.30,bid:.05}],put:[]}},report,now,50,'all','call').contract,null);
+assert.equal(deskResearchChain({...independent,watchContracts:{call:[{...contract,delta:-.3}],put:[]}},report,now,50,'all','call').contract,null);
+assert.equal(deskResearchChain({...independent,watchContracts:{call:[{...contract,symbol:'QQQ261224C00101000'}],put:[]}},report,now,50,'all','call').contract,null);
+assert.equal(deskResearchChain({...independent,fresh:false},report,now,25,'all','call').contract,null);
+assert.match(deskResearchChain({...independent,watchContracts:undefined,watchChain:{status:'UNAVAILABLE',reason:'Provider chain unavailable'}},report,now,25,'all','call').reason,/Provider chain unavailable/);
+assert.equal(researchIdeas({...independent,price:101.5},now).length,0,'watch beyond one risk unit ignored');
+assert.equal(researchIdeas({...independent,price:99.2},now).length,0,'invalidated watch ignored');
+assert.equal(researchIdeas({...independent,gr:{...readyGR,signals:readyGR.signals.map(g=>({...g,stageAt:iso(-1800001)}))}},now).length,0);
+const v4Read={...row.smartFlowV4!,status:'TRIGGERED' as const,plan:{...row.smartFlowV4!.plan!,entry:100.01,target:102,triggeredAt:ms-15000}};
+assert.equal(researchIdeas({...independent,gr:undefined,smartFlowV4:v4Read},now)[0]?.stage,'OBSERVED','recent V4 trigger drives independent watch sampling');
+assert.equal(researchIdeas({...independent,gr:undefined,smartFlowV4:{...v4Read,volumeX:1.1}},now).length,0);
+assert.equal(researchIdeas({...independent,gr:undefined,smartFlowV4:{...v4Read,bias:-1}},now).length,0);
+assert.equal(researchIdeas({...independent,gr:undefined,smartFlowV4:{...v4Read,plan:{...v4Read.plan,triggeredAt:ms-120001}}},now).length,0);
+console.log('Independent near watch ideas, V4 chain sampling, expiry/liquidity/spread/identity/budget/stale gates, and provider-specific reasons passed.');
