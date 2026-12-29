@@ -30,3 +30,15 @@ export function optionExitTargets(c:TradierContract,spot:number,levels:ExitLevel
  if(!t1&&!t2)return null;
  return {t1,t2,stopBid:stop?.exitBid??null,stopPnl:stop?cents((stop.exitBid-cost)*100-.10):null,cost,minutes,tick,deadline:new Date(deadlineMs).toISOString(),asOf:now.toISOString(),maxPremiumLoss:cents(cost*100+.10)};
 }
+
+/** Arithmetic only: chosen gross profit goals from an actual paid premium.
+ * Not a modeled future quote or a fill forecast. */
+export function premiumGoals(fill:number,goal1:number,goal2:number,tick:ExitTick=.01,fees=.10){
+ if(![fill,goal1,goal2,fees].every(Number.isFinite)||fill<=0||goal1<=0||goal2<goal1||fees<0||![.01,.05,.10].includes(tick))return null;
+ const target=(goal:number)=>{
+  const limit=Math.round(Math.ceil((fill*(1+goal/100)-1e-9)/tick)*tick*100)/100;
+  return {goal,limit,net:Math.round(((limit-fill)*100-fees)*100)/100};
+ };
+ const t1=target(goal1),t2=target(goal2),cost=Math.round((fill*100+fees)*100)/100;
+ return [t1.limit,t2.limit,t1.net,t2.net,cost].every(Number.isFinite)?{t1,t2,cost}:null;
+}

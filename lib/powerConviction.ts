@@ -1,11 +1,12 @@
 import type { ScanReport, ScanRow } from '../app/api/options/callouts/route';
 import type { PlannedTrade, PlanSide } from './tradePlan';
 import { canOpenPlan } from './optionPicks';
+import {closedEntryEvidence,SETUP_WINDOWS} from './sessionDesk';
 import { etWallClock, isEquityTradingDay, regularCloseMinutes } from './marketData/session';
 
 export const POWER_CORE = ['SPY','QQQ','IWM','XLF'];
-export const POWER_ENTRY_START = 878;
-export const POWER_EXIT = 920;
+export const POWER_ENTRY_START = SETUP_WINDOWS.power.start;
+export const POWER_EXIT = SETUP_WINDOWS.power.exit;
 export type PowerDecision = {
   state: 'WAIT'|'WATCH'|'SETUP'|'TRIGGERED'|'MANAGE';
   side: PlanSide|null; reason: string; plan: PlannedTrade|null;
@@ -63,14 +64,16 @@ export function decidePowerHour(row:ScanRow,report:ScanReport,now:Date):PowerDec
   if(plan.status==='T1 HIT'||(plan.status==='ENTERED'&&!canOpenPlan(plan,row.price,now)))
     return wait(conflict?'Model trade already entered; opposing evidence. Review existing position and stop, no new entry.':'Model trade already advanced; manage existing position only, do not chase.',{...context,state:'MANAGE',side,plan});
   if(conflict)return wait('Price plan conflicts with '+(gammaSide&&gammaSide!==side?'verified gross gamma concentration':'fresh Smart Flow')+'. Wait for alignment.',context);
+  if(etWallClock(now).minutes>=SETUP_WINDOWS.power.entryEnd)return wait('Power Hour entry cutoff passed; manage any already-triggered model only.',{...context,state:plan.status==='SETUP'?'WATCH':'MANAGE',side,plan});
   if(!canOpenPlan(plan,row.price,now))return wait('Outside the entry zone or invalidated. Do not chase.',context);
   if(!row.optionsOpen)return wait('Options window is closed.',context);
   // Gamma is a level/context proxy, not signed dealer direction. For symbols
   // with a gamma feed require aligned verified price/volume confirmation.
   // Others need fresh v4 price, higher timeframe and volume confirmation.
   const supported=POWER_CORE.includes(row.symbol);
-  const corroborated=supported?gammaConfirmed&&gammaSide===side:flowConfirmed&&flowSide===side;
-  if(!corroborated)return wait(supported?'Price plan detected; waiting for verified gamma/price/volume alignment.':'Price plan detected; waiting for fresh Smart Flow structure and volume.',{...context,state:'WATCH',side,plan});
+  const ownEntry=closedEntryEvidence(plan,row.chartBars,now);
+  const corroborated=supported?gammaConfirmed&&gammaSide===side||!!ownEntry&&flowConfirmed&&flowSide===side:flowConfirmed&&flowSide===side||!!ownEntry;
+  if(!corroborated)return wait(supported?'Price plan detected; awaiting verified gamma alignment or two agreeing closed-bar structure/volume checks.':'Price plan detected; waiting for fresh Smart Flow structure and volume.',{...context,state:'WATCH',side,plan});
   return {...context,state:plan.status==='ENTERED'?'TRIGGERED':'SETUP',side,plan,confirmed:true,
     reason:plan.status==='ENTERED'?'Closed-bar entry recorded and corroborating filters align. Verify live executable quotes.':'Filters align. Wait for the original price trigger; do not enter early.'};
 }
