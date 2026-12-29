@@ -53,13 +53,28 @@ function gammaContext(row:ScanRow,now:Date):string{
  const u=side(true),l=side(false);
  return (u?'Upper $'+u.strike.toFixed(2):'Upper —')+' · '+(l?'Lower $'+l.strike.toFixed(2):'Lower —')+' · gross concentration, not direction';
 }
-/** Existing watch contracts only; this never creates or qualifies an entry. */
-export function deskWatchContract(row:ScanRow,report:ScanReport,now:Date,budget:number,mode:ExpiryMode,decision:DeskDecision):TradierContract|null{
- const session=equitySession(now),side=decision.side,ms=now.getTime();
- if(decision.symbol!==row.symbol||decision.state!=='PREPARE'||!side||!decision.watch||!row.optionsOpen||!report.optionsOpen||session.session!=='REGULAR'||deskFeed(report,now).feed!=='CURRENT'||!rowFresh(row,report,now)||!positive(budget))return null;
+/** Independently screen actual sampled watch quotes at display time. This
+ * never alters a plan's qualified state and never substitutes for an entry. */
+export function deskResearchChain(row:ScanRow,report:ScanReport,now:Date,budget:number,mode:ExpiryMode,side:PlanSide){
+ const session=equitySession(now),ms=now.getTime();
+ const empty=(reason:string,eligible=0,minCost:number|null=null)=>({contract:null as TradierContract|null,eligible,minCost,reason});
+ if(!row.optionsOpen||!report.optionsOpen||session.session!=='REGULAR')return empty('Options window closed — research levels only.');
+ if(deskFeed(report,now).feed!=='CURRENT'||!rowFresh(row,report,now))return empty('Underlying scan stale — no watch quote.');
+ if(!positive(budget))return empty('Enter a positive contract budget.');
+ if(!row.watchContracts||row.watchChain?.status==='UNAVAILABLE'||row.watchChain?.status==='STALE'||row.watchChain?.status==='CLOSED')return empty(row.watchChain?.reason??'Chain not sampled for this pattern yet; no verified quote.');
  const fresh={now,maxAgeSec:60},sign=side==='call'?1:-1;
- const candidates=expiryCandidates(pickContracts(row.watchContracts?.[side]??[],side,session.todayEt,(session.closeMin??session.minutesEt)-session.minutesEt,fresh),mode,fresh);
- return candidates.find(c=>positive(c.strike)&&positive(c.ask)&&c.ask*100+.10<=budget+1e-8&&Number.isFinite(c.volume)&&Number.isFinite(c.openInterest)&&Number.isFinite(c.delta)&&sign*c.delta!>0&&isoAge(c.bidTime,ms,60000)&&isoAge(c.askTime,ms,60000)&&c.symbol===row.symbol+c.expiration.slice(2).replace(/-/g,'')+(side==='call'?'C':'P')+String(Math.round(c.strike*1000)).padStart(8,'0'))??null;
+ const candidates=expiryCandidates(pickContracts(row.watchContracts[side]??[],side,session.todayEt,(session.closeMin??session.minutesEt)-session.minutesEt,fresh),mode,fresh)
+ .filter(c=>positive(c.strike)&&positive(c.ask)&&Number.isFinite(c.volume)&&Number.isFinite(c.openInterest)&&Number.isFinite(c.delta)&&sign*c.delta!>0&&isoAge(c.bidTime,ms,60000)&&isoAge(c.askTime,ms,60000)&&c.symbol===row.symbol+c.expiration.slice(2).replace(/-/g,'')+(side==='call'?'C':'P')+String(Math.round(c.strike*1000)).padStart(8,'0'));
+ if(!candidates.length)return empty(row.watchChain?.status==='PARTIAL'?'Partial chain: no fresh liquid quote meets expiry, spread, volume and delta checks.':'No fresh liquid quote meets selected expiry, spread, volume and delta checks.');
+ const minCost=Math.min(...candidates.map(c=>Math.round((c.ask!*100+.10)*100)/100));
+ const fit=candidates.find(c=>c.ask!*100+.10<=budget+1e-8)??null;
+ if(!fit)return empty('Cheapest eligible sampled quote costs $'+minCost.toFixed(2)+' incl. estimated fees — above your budget.',candidates.length,minCost);
+ return {contract:fit,eligible:candidates.length,minCost,reason:row.watchChain?.status==='PARTIAL'?'Fresh affordable watch quote from returned portion; partial chain.':'Fresh affordable watch quote — not an entry.'};
+}
+/** Existing early plan watch, using the same quote gate. */
+export function deskWatchContract(row:ScanRow,report:ScanReport,now:Date,budget:number,mode:ExpiryMode,decision:DeskDecision):TradierContract|null{
+ if(decision.symbol!==row.symbol||decision.state!=='PREPARE'||!decision.side||!decision.watch)return null;
+ return deskResearchChain(row,report,now,budget,mode,decision.side).contract;
 }
 export function decideDesk(row:ScanRow,report:ScanReport,now:Date,budget:number,mode:ExpiryMode,requested:DeskWindow='auto'):DeskDecision{
  const context=deskFeed(report,now),ms=now.getTime(),checks:DeskCheck[]=[];
