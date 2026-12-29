@@ -24,5 +24,5 @@ console.log('Option exit target call/put, fees, ticks, stale quotes, elapsed tar
 
 import {premiumGoals} from '../lib/optionExitTargets';
 const goals=premiumGoals(.10,50,100)!;
-assert.equal(goals.t1.limit,.15);assert.equal(goals.t2.limit,.20);assert.equal(goals.t2.net,9.9);assert.equal(premiumGoals(.10,50,100,.05)?.t1.limit,.15);assert.equal(premiumGoals(0,50,100),null);assert.equal(premiumGoals(.1,100,50),null);
+assert.equal(goals.t1.limit,.15);assert.equal(goals.t2.limit,.20);assert.equal(goals.t2.net,9.9);assert.equal(premiumGoals(.10,50,100,.05)?.t1.limit,.15);assert.equal(premiumGoals(0,50,100),null);assert.equal(premiumGoals(.1,100,50),null);assert.equal(premiumGoals(Number.MAX_VALUE,100,200),null);
 console.log('Actual-fill gross profit arithmetic and tick rounding passed.');

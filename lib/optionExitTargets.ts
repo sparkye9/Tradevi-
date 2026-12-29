@@ -39,5 +39,6 @@ export function premiumGoals(fill:number,goal1:number,goal2:number,tick:ExitTick
   const limit=Math.round(Math.ceil((fill*(1+goal/100)-1e-9)/tick)*tick*100)/100;
   return {goal,limit,net:Math.round(((limit-fill)*100-fees)*100)/100};
  };
- return {t1:target(goal1),t2:target(goal2),cost:Math.round((fill*100+fees)*100)/100};
+ const t1=target(goal1),t2=target(goal2),cost=Math.round((fill*100+fees)*100)/100;
+ return [t1.limit,t2.limit,t1.net,t2.net,cost].every(Number.isFinite)?{t1,t2,cost}:null;
 }
